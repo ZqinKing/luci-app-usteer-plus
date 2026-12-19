@@ -1,0 +1,41 @@
+{
+	"admin/status/usteer": {
+		"title": "Usteer 拓扑",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-usteer-plus"
+			],
+			"uci": {
+				"usteer": true
+			}
+		}
+	},
+	"admin/status/usteer/topology": {
+		"title": "漫游拓扑",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "usteer_plus/topology"
+		}
+	},
+	"admin/status/usteer/clients": {
+		"title": "节点与终端",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "usteer_plus/clients"
+		}
+	},
+	"admin/status/usteer/settings": {
+		"title": "参数配置",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "usteer_plus/settings"
+		}
+	}
+}

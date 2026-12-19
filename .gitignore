@@ -1,0 +1,12 @@
+*.ipk
+*.apk
+*.zip
+/bin/
+/dist/
+/logs/
+/SHA256SUMS
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/

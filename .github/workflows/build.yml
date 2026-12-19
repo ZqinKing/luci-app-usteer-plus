@@ -1,0 +1,144 @@
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate package and tag versions
+        id: version
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^PKG_VERSION:=//p' Makefile)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$REF_TYPE" == tag ]]; then
+            [[ "$REF" == "refs/tags/v$version" ]]
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Run source checks
+        run: node tests/check.mjs
+  build:
+    name: OpenWrt ${{ matrix.release }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: '24.10.8'
+            package: ipk
+            sdk: openwrt-sdk-24.10.8-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+            sha256: ac4a0405d2eea821b06f93c14ba13ffa90ad0457648903df7dde02570027ab21
+          - release: '25.12.6'
+            package: apk
+            sdk: openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            sha256: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: package/luci-app-usteer-plus
+          persist-credentials: false
+      - name: Download and verify OpenWrt SDK
+        env:
+          RELEASE: ${{ matrix.release }}
+          SDK: ${{ matrix.sdk }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 "https://downloads.openwrt.org/releases/$RELEASE/targets/x86/64/$SDK" -o sdk.tar.zst
+          echo "$SHA256  sdk.tar.zst" | sha256sum -c -
+          mkdir sdk
+          tar --zstd -xf sdk.tar.zst --strip-components=1 -C sdk
+          cp -a package/luci-app-usteer-plus sdk/package/luci-app-usteer-plus
+      - name: Build package
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install luci-base usteer
+          make defconfig
+          echo 'CONFIG_PACKAGE_luci-app-usteer-plus=m' >> .config
+          make defconfig
+          make -j"$(nproc)" package/luci-app-usteer-plus/compile V=s
+      - name: Collect package
+        env:
+          RELEASE: ${{ matrix.release }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          mapfile -t files < <(find sdk/bin -type f -name "luci-app-usteer-plus*.$PACKAGE" -print)
+          [[ "${#files[@]}" -eq 1 ]]
+          install -m 0644 "${files[0]}" "dist/luci-app-usteer-plus-${RELEASE}.${PACKAGE}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: luci-app-usteer-plus-openwrt-${{ matrix.release }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    name: Publish release
+    if: needs.validate.outputs.publish == 'true'
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: luci-app-usteer-plus-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify release artifacts
+        run: |
+          set -euo pipefail
+          test -n "$(find release-assets -maxdepth 1 -name '*.ipk' -print -quit)"
+          test -n "$(find release-assets -maxdepth 1 -name '*.apk' -print -quit)"
+          (cd release-assets && sha256sum *.ipk *.apk > SHA256SUMS)
+          cat release-assets/SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" release-assets/* \
+            --verify-tag \
+            --title "luci-app-usteer-plus $VERSION" \
+            --notes-file CHANGELOG.md

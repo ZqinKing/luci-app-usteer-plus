@@ -1,0 +1,22 @@
+config global 'global'
+	option refresh_interval '3'
+	option gateway_label '主路由'
+	option backhaul_label '有线回程'
+	option show_unconnected '0'
+
+# 可选节点别名示例（可在插件「参数配置」页面直接可视化添加）：
+# config node
+# 	option match 'ap-living'
+# 	option label '客厅 AP'
+# 	option location '客厅'
+# 	option wifi_gen 'Wi-Fi 6'
+# 	option htmode 'HE160'
+# 	option txpower '19 dBm'
+#
+# config node
+# 	option match 'ap-bedroom'
+# 	option label '卧室 AP'
+# 	option location '卧室'
+# 	option wifi_gen 'Wi-Fi 7'
+# 	option htmode 'EHT160'
+# 	option txpower '19 dBm'

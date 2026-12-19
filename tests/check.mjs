@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+const apiSource = await read('../htdocs/luci-static/resources/usteer_plus/api.js');
+const rpcCalls = new Map();
+const uiConfig = { global: { refresh_interval: '7', gateway_label: 'Home', show_unconnected: '1' } };
+const api = new Function(
+	'baseclass', 'rpc', 'uci', 'document', 'L',
+	apiSource,
+)({
+		extend: (module) => module
+	}, {
+		declare: (spec) => (...args) =>
+			rpcCalls.get(`${spec.object}.${spec.method}`)?.(...args) ?? {}
+	}, {
+		load: async () => {},
+		get: (_config, section, option) => option === undefined
+			? uiConfig[section] ?? null
+			: uiConfig[section]?.[option] ?? null,
+		sections: (_config, type) => type === 'node' ? [] : []
+	}, {
+		getElementById: () => null,
+		createElement: () => ({})
+	}, {
+		resource: (path) => path
+	}
+);
+
+assert.deepEqual(api.freqToBandAndChannel(2412), { band: '2.4GHz', shortBand: '2.4G', channel: 1 });
+assert.equal(api.freqToBandAndChannel(5955).channel, 1);
+assert.equal(api.signalGrade(-64, { roam_scan_snr: -65, roam_trigger_snr: -70 }), 'good');
+assert.equal(api.signalGrade(-67, { roam_scan_snr: -65, roam_trigger_snr: -70 }), 'warn');
+assert.equal(api.signalGrade(-73, { roam_scan_snr: -65, roam_trigger_snr: -70 }), 'bad');
+assert.equal(api.signalPercent(-95), 4);
+assert.equal(api.signalPercent(-35), 100);
+
+const board = { hostname: 'router' };
+const iwInfo = {
+	'02:00:00:00:00:01': { bssid: '02:00:00:00:00:01', ssid: 'Mesh', channel: 1, hwmodes: ['ax'], htmode: 'HE80', txpower: 20 },
+	'02:00:00:00:00:02': { bssid: '02:00:00:00:00:02', ssid: 'Mesh', channel: 36, hwmodes: ['ax'], htmode: 'HE80', txpower: 20 }
+};
+const clients = {
+	'AA:BB:CC:00:00:01': {
+		ap0: { signal: -70, connected: true, seen: 20 },
+		'192.168.1.2#hostapd.ap0': { signal: -62, connected: false, seen: 10 }
+	}
+};
+
+rpcCalls.set('usteer.get_config', () => ({ signal_diff_threshold: 8, roam_trigger_snr: 0, roam_scan_snr: 0, roam_kick_delay: 10000 }));
+rpcCalls.set('usteer.local_info', () => ({ ap0: { bssid: '02:00:00:00:00:01', freq: 2412, ssid: 'Mesh' } }));
+rpcCalls.set('usteer.remote_hosts', () => ({ '192.168.1.2': { hostname: 'remote-ap' } }));
+rpcCalls.set('usteer.remote_info', () => ({ '192.168.1.2#hostapd.ap0': { bssid: '02:00:00:00:00:02', freq: 5180, ssid: 'Mesh' } }));
+rpcCalls.set('usteer.get_clients', () => clients);
+rpcCalls.set('usteer.connected_clients', () => ({}));
+rpcCalls.set('system.board', () => board);
+rpcCalls.set('network.interface.lan.status', () => ({}));
+rpcCalls.set('luci-rpc.getHostHints', () => ({}));
+rpcCalls.set('iwinfo.devices', () => ['ap0']);
+rpcCalls.set('iwinfo.info', (device) => device === 'ap0' ? iwInfo['02:00:00:00:00:01'] : {});
+
+const status = await api.getStatus();
+assert.deepEqual(status.hosts.map((host) => host.hostname), ['router', 'remote-ap']);
+assert.equal(status.nodes[1].htmode, '');
+assert.equal(status.nodes[1].txpower, '');
+assert.equal(status.clients[0].connected, true);
+assert.equal(status.clients[0].currentHostName, 'router');
+assert.equal(status.clients[0].bestOther.signal, -62);
+assert.notEqual(status.clients[0].roamStatus, 'steering', 'disabled roaming thresholds never imply steering');
+assert.equal(status.config.roam_kick_delay, 10000, 'the upstream timeout stays in milliseconds');
+assert.equal(status.uiCfg.refresh_interval, 7);
+assert.equal(status.uiCfg.gateway_label, 'Home');
+assert.equal(status.uiCfg.show_unconnected, true);
+
+const viewDir = new URL('../htdocs/luci-static/resources/view/usteer_plus/', import.meta.url);
+for (const file of ['topology.js', 'clients.js', 'settings.js']) {
+	const source = await readFile(new URL(file, viewDir), 'utf8');
+	new Function('view', 'poll', 'dom', 'api', 'form', 'uci', 'widgets', source);
+}
+
+const menu = JSON.parse(await read('../root/usr/share/luci/menu.d/luci-app-usteer-plus.json'));
+const acl = JSON.parse(await read('../root/usr/share/rpcd/acl.d/luci-app-usteer-plus.json'));
+assert.equal(menu['admin/status/usteer/topology'].action.path, 'usteer_plus/topology');
+assert.deepEqual(acl['luci-app-usteer-plus'].write.uci, ['usteer', 'usteer_ui']);
+assert.match(await read('../Makefile'), /PKG_LICENSE:=Apache-2\.0/);
+assert.match(await read('../Makefile'), /\/etc\/config\/usteer_ui/);
+
+const css = await read('../htdocs/luci-static/resources/usteer_plus/usteer_plus.css');
+let depth = 0;
+for (const char of css) {
+	if (char === '{') depth++;
+	if (char === '}' && --depth < 0) throw new Error('Unexpected CSS closing brace');
+}
+assert.equal(depth, 0, 'CSS blocks are balanced');
+
+console.log('Source syntax, JSON, CSS structure, ACL and usteer data normalization passed.');

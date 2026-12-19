@@ -1,0 +1,41 @@
+{
+	"luci-app-usteer-plus": {
+		"description": "Access usteer status, roaming topology and UCI config",
+		"read": {
+			"ubus": {
+				"usteer": [
+					"local_info",
+					"remote_hosts",
+					"remote_info",
+					"connected_clients",
+					"get_clients",
+					"get_config"
+				],
+				"system": [
+					"board"
+				],
+				"network.interface.lan": [
+					"status"
+				],
+				"luci-rpc": [
+					"getHostHints"
+				],
+				"iwinfo": [
+					"devices",
+					"info"
+				]
+			},
+			"uci": [
+				"usteer",
+				"usteer_ui",
+				"wireless"
+			]
+		},
+		"write": {
+			"uci": [
+				"usteer",
+				"usteer_ui"
+			]
+		}
+	}
+}
