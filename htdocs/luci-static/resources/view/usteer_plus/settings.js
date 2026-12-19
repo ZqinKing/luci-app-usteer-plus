@@ -2,10 +2,24 @@
 'require view';
 'require form';
 'require uci';
+'require rpc';
 'require tools.widgets as widgets';
 'require usteer_plus.api as api';
 'require usteer_plus.profiles as profiles';
 'require usteer_plus.wireless as wireless';
+
+var callSessionAccess = rpc.declare({
+	object: 'session',
+	method: 'access',
+	params: [ 'scope', 'object', 'function' ],
+	expect: { access: false }
+});
+
+function canWriteWireless() {
+	return callSessionAccess('uci', 'wireless', 'write').then(function(access) {
+		return access === true;
+	}).catch(function() { return false; });
+}
 
 function preserveUntouchedFlag(option) {
 	var parse = option.parse;
@@ -33,6 +47,7 @@ return view.extend({
 	profileDescription: null,
 	profilePanel: null,
 	wirelessControls: null,
+	wirelessWritable: false,
 
 	updateProfileState: function() {
 		if (!this.profileSelect || !this.rootEl) return;
@@ -116,6 +131,18 @@ return view.extend({
 		var core = this.rootEl.querySelector('#cbi-usteer .cbi-section-node-tabbed [data-tab="core"]');
 		if (!core || !this.profilePanel) return;
 
+		if (this.wirelessControls) this.wirelessControls.element.remove();
+		this.wirelessControls = null;
+
+		if (!this.wirelessWritable) {
+			var notice = E('p', {
+				'class': 'ustp-wireless-denied',
+				'role': 'status'
+			}, _('无法确认当前会话有 wireless 写权限，802.11k/v/r 快捷项不可用。'));
+			core.insertBefore(notice, this.profilePanel.nextSibling);
+			return;
+		}
+
 		this.wirelessControls = wireless.create();
 		this.wirelessControls.update(this.managedSsids());
 		core.insertBefore(this.wirelessControls.element, this.profilePanel.nextSibling);
@@ -127,12 +154,17 @@ return view.extend({
 	},
 
 	load: function() {
+		var self = this;
 		api.ensureCss();
 		return Promise.all([
 			uci.load('usteer'),
 			uci.load('wireless').catch(function() { return null; }),
-			uci.load('usteer_ui').catch(function() { return null; })
-		]);
+			uci.load('usteer_ui').catch(function() { return null; }),
+			canWriteWireless()
+		]).then(function(results) {
+			self.wirelessWritable = results[3];
+			return results;
+		});
 	},
 
 	bindTheme: function(root) {
@@ -438,21 +470,26 @@ return view.extend({
 	},
 
 	handleSave: function() {
-		var changes;
-		try {
-			changes = this.wirelessControls ?
-				this.wirelessControls.changes(this.managedSsids()) : [];
-		} catch (error) {
-			return Promise.reject(error);
-		}
+		/* LuCI calls this hook after validation, before flushing pending UCI changes. */
+		return this.m1.save(function() {
+			if (!this.wirelessControls) return;
+			var changes = this.wirelessControls.changes(this.managedSsids());
+			if (!changes.length) return;
 
-		changes.forEach(function(change) {
-			Object.keys(change.values).forEach(function(option) {
-				uci.set('wireless', change.sid, option, change.values[option]);
-			});
-		});
+			return canWriteWireless().then(function(allowed) {
+				if (!allowed) {
+					this.wirelessWritable = false;
+					this.attachWirelessTools();
+					throw new Error(_('无法确认 wireless 写权限，本次保存已取消。请重新登录或检查权限。'));
+				}
 
-		return this.m1.save().then(function() {
+				changes.forEach(function(change) {
+					Object.keys(change.values).forEach(function(option) {
+						uci.set('wireless', change.sid, option, change.values[option]);
+					});
+				});
+			}.bind(this));
+		}.bind(this)).then(function() {
 			return this.m2.save();
 		}.bind(this)).then(function() {
 			this.profileSelect = null;

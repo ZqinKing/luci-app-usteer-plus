@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const source = await readFile(new URL('../htdocs/luci-static/resources/usteer_plus/wireless.js', import.meta.url), 'utf8');
+const settingsSource = await readFile(new URL('../htdocs/luci-static/resources/view/usteer_plus/settings.js', import.meta.url), 'utf8');
 
 class TestElement {
 	constructor(tagName) {
@@ -245,4 +246,53 @@ test('keeps unreported 11k/v options available but gates unsupported 11r', () =>
 	assert.deepEqual(wireless.changes(['Mesh']), [
 		{ sid: 'ap', values: { ieee80211k: '1', bss_transition: '1' } }
 	]);
+});
+
+async function settingsFixture() {
+	const state = { access: true, valid: true, pending: {}, saved: false };
+	const rpc = {
+		declare: () => async (scope, config, action) =>
+			scope === 'uci' && config === 'wireless' && action === 'write' && state.access
+	};
+	const uci = {
+		load: async () => {},
+		set: (config, sid, key, value) => { state.pending[`${config}.${sid}.${key}`] = value; }
+	};
+	const settings = new Function('view', 'rpc', 'uci', 'api', '_', settingsSource)(
+		{ extend: methods => methods }, rpc, uci, { ensureCss() {} }, text => text
+	);
+	await settings.load();
+	settings.wirelessControls = {
+		changes: () => [{ sid: 'mesh', values: { ieee80211k: '1' } }]
+	};
+	settings.m1 = {
+		async save(afterParse) {
+			if (!state.valid) throw new Error('invalid form');
+			await afterParse?.();
+			state.saved = true;
+		}
+	};
+	settings.m2 = { save: async () => {} };
+	return { settings, state };
+}
+
+test('does not stage wireless changes if access was revoked after loading', async () => {
+	const { settings, state } = await settingsFixture();
+	assert.equal(settings.wirelessWritable, true);
+	state.access = false;
+	await assert.rejects(settings.handleSave(), /wireless/);
+	assert.equal(settings.wirelessWritable, false);
+	assert.deepEqual(state.pending, {});
+	assert.equal(state.saved, false);
+});
+
+test('stages wireless changes only after the core form passes validation', async () => {
+	const { settings, state } = await settingsFixture();
+	state.valid = false;
+	await assert.rejects(settings.handleSave(), /invalid form/);
+	assert.deepEqual(state.pending, {});
+	state.valid = true;
+	await settings.handleSave();
+	assert.deepEqual(state.pending, { 'wireless.mesh.ieee80211k': '1' });
+	assert.equal(state.saved, true);
 });

@@ -822,6 +822,16 @@
 	margin: 0 0 18px;
 }
 
+.ustp-wireless-denied {
+	margin: 0 0 18px;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--ustp-warning-soft);
+	color: var(--ustp-amber-text);
+	font-size: 13px;
+	line-height: 1.55;
+}
+
 .ustp-wireless-warning,
 .ustp-wireless-note,
 .ustp-wireless-limitation,

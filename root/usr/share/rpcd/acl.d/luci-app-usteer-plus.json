@@ -38,6 +38,7 @@
 				]
 			},
 			"uci": [
+				"wireless",
 				"usteer",
 				"usteer_ui"
 			]

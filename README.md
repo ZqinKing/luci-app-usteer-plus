@@ -75,7 +75,7 @@ make -j2 package/luci-app-usteer-plus/compile V=s
 
 - **没有节点**：先检查 usteer 是否运行、无线接口是否启用，再查看 `ubus` 的 `usteer.local_info` 和 `usteer.remote_info` 返回值。
 - **只有本机**：确认各 AP 在同一二层网络、未开启仅本地模式，并检查可信局域网内 UDP 16720 通信。无需对公网开放端口。
-- **权限不足**：重新登录 LuCI，确认 rpcd 已加载本插件的 ACL。UCI 写权限仅限 `usteer` 和 `usteer_ui`；本机终端操作仅增加 hostapd `del_client` 方法权限，不授予其他 hostapd 写方法。
+- **权限不足**：重新登录 LuCI，确认 rpcd 已加载本插件的 ACL。插件的 UCI 写权限包括 `usteer`、`usteer_ui` 和整个 `wireless` 配置包。纳管 SSID 和选项限制由页面执行，不是账号权限边界。无法确认 `wireless` 写权限时，页面隐藏无线快捷项；有无线改动时会在保存前复查，复查失败则取消本次保存。终端操作只增加 hostapd `del_client` 方法权限，不授予其他 hostapd 写方法。
 - **缺少远端频宽或功率**：插件只读取本机 `iwinfo`，远端同名接口不会套用本机数据。需要时可添加显示标注。
 
 感谢 [OpenWrt](https://openwrt.org/)、[LuCI](https://github.com/openwrt/luci) 和 usteer 社区。插件按 [Apache-2.0](LICENSE) 发布，依赖项目保留各自许可。参见[更新记录](CHANGELOG.md)。

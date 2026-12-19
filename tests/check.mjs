@@ -256,7 +256,7 @@ for (const file of ['topology.js', 'clients.js', 'settings.js']) {
 const menu = JSON.parse(await read('../root/usr/share/luci/menu.d/luci-app-usteer-plus.json'));
 const acl = JSON.parse(await read('../root/usr/share/rpcd/acl.d/luci-app-usteer-plus.json'));
 assert.equal(menu['admin/status/usteer/topology'].action.path, 'usteer_plus/topology');
-assert.deepEqual(acl['luci-app-usteer-plus'].write.uci, ['usteer', 'usteer_ui']);
+assert.deepEqual(acl['luci-app-usteer-plus'].write.uci, ['wireless', 'usteer', 'usteer_ui']);
 assert.deepEqual(acl['luci-app-usteer-plus'].write.ubus, { 'hostapd.*': ['del_client'] });
 assert.match(await read('../Makefile'), /PKG_LICENSE:=Apache-2\.0/);
 assert.match(await read('../Makefile'), /\/etc\/config\/usteer_ui/);
