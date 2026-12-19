@@ -726,7 +726,215 @@
 	margin-bottom: 18px;
 }
 
+.ustp-profile-tools {
+	display: grid;
+	grid-template-columns: minmax(160px, 0.35fr) minmax(220px, 1fr);
+	align-items: center;
+	gap: 8px 14px;
+	margin: 0 0 18px;
+	padding: 14px 16px;
+	border: 1px solid var(--ustp-border);
+	border-left: 4px solid var(--ustp-accent);
+	border-radius: var(--ustp-radius);
+	background: var(--ustp-surface);
+	color: var(--ustp-text);
+}
+
+.ustp-profile-label {
+	font-weight: 600;
+	color: var(--ustp-text);
+}
+
+.ustp-profile-select {
+	width: 100%;
+	max-width: 420px;
+	min-height: 40px;
+	padding: 7px 10px;
+	border: 1px solid var(--ustp-border-strong);
+	border-radius: 8px;
+	background: var(--ustp-bg);
+	color: var(--ustp-text);
+	font: inherit;
+}
+
+.ustp-profile-description,
+.ustp-profile-warning {
+	grid-column: 2;
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.55;
+}
+
+.ustp-profile-description {
+	color: var(--ustp-muted);
+}
+
+.ustp-profile-warning {
+	color: var(--ustp-amber-text);
+}
+
+.ustp-health-panel {
+	margin: 0 0 16px;
+	padding: 14px 16px;
+	border: 1px solid var(--ustp-border);
+	border-radius: var(--ustp-radius);
+	background: var(--ustp-surface);
+	color: var(--ustp-text);
+}
+
+.ustp-health-panel .ustp-panel-title {
+	margin: 0 0 9px;
+}
+
+.ustp-health-list {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ustp-health-list li {
+	padding: 8px 10px;
+	border-radius: 7px;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.ustp-health-warning {
+	background: var(--ustp-warning-soft);
+	color: var(--ustp-amber-text);
+}
+
+.ustp-health-note {
+	background: var(--ustp-surface-2);
+	color: var(--ustp-muted);
+}
+
+.ustp-health-ok {
+	background: var(--ustp-success-soft);
+	color: var(--ustp-green-text);
+}
+
+.ustp-wireless {
+	display: grid;
+	gap: 10px;
+	margin: 0 0 18px;
+}
+
+.ustp-wireless-warning,
+.ustp-wireless-note,
+.ustp-wireless-limitation,
+.ustp-wireless-empty {
+	margin: 0;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--ustp-warning-soft);
+	color: var(--ustp-amber-text);
+	font-size: 13px;
+	line-height: 1.55;
+}
+
+.ustp-wireless-note {
+	background: var(--ustp-surface-2);
+	color: var(--ustp-muted);
+}
+
+.ustp-wireless-list {
+	display: grid;
+	gap: 10px;
+}
+
+.ustp-wireless-row {
+	display: grid;
+	grid-template-columns: minmax(170px, 1fr) repeat(3, minmax(145px, 0.8fr)) minmax(210px, 1fr);
+	align-items: center;
+	gap: 10px;
+	padding: 12px;
+	border: 1px solid var(--ustp-border);
+	border-radius: 10px;
+	background: var(--ustp-surface);
+	color: var(--ustp-text);
+}
+
+.ustp-wireless-iface {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ustp-wireless-toggle,
+.ustp-wireless-domain-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0;
+	color: var(--ustp-text);
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.ustp-wireless-toggle {
+	min-height: 34px;
+}
+
+.ustp-wireless-checkbox {
+	width: 17px;
+	height: 17px;
+	margin: 0;
+	accent-color: var(--ustp-accent);
+	flex: 0 0 auto;
+}
+
+.ustp-wireless-checkbox:disabled {
+	opacity: 0.5;
+}
+
+.ustp-wireless-domain-label {
+	flex-wrap: wrap;
+}
+
+.ustp-wireless-domain {
+	width: 92px;
+	min-height: 36px;
+	padding: 6px 8px;
+	border: 1px solid var(--ustp-border-strong);
+	border-radius: 7px;
+	background: var(--ustp-bg);
+	color: var(--ustp-text);
+	font: inherit;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	text-transform: uppercase;
+}
+
+.ustp-wireless-limitation {
+	grid-column: 1 / -1;
+	background: var(--ustp-danger-soft);
+	color: var(--ustp-red-text);
+}
+
+.ustp-wireless-empty {
+	background: var(--ustp-surface-2);
+	color: var(--ustp-muted);
+}
+
 @media (max-width: 720px) {
+	.ustp-root {
+		max-width: 100%;
+		min-width: 0;
+	}
+	.ustp-flow-content,
+	.ustp-tier-aps {
+		min-width: 0;
+	}
+	.ustp-tier-aps {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.ustp-ap-cluster {
+		flex: 1 1 auto;
+		width: 100%;
+		max-width: 100%;
+	}
 	.ustp-canvas {
 		padding: 18px 12px 22px;
 	}
@@ -739,5 +947,22 @@
 	.ustp-client-card {
 		min-width: 140px;
 		flex: 1 1 44%;
+	}
+	.ustp-profile-tools {
+		grid-template-columns: 1fr;
+	}
+	.ustp-profile-description,
+	.ustp-profile-warning {
+		grid-column: 1;
+	}
+	.ustp-wireless-row {
+		grid-template-columns: 1fr;
+	}
+	.ustp-wireless-limitation {
+		grid-column: 1;
+	}
+	.ustp-settings .cbi-tblsection {
+		max-width: 100%;
+		overflow-x: auto;
 	}
 }

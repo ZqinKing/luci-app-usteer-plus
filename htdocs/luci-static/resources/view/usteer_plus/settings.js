@@ -4,6 +4,23 @@
 'require uci';
 'require tools.widgets as widgets';
 'require usteer_plus.api as api';
+'require usteer_plus.profiles as profiles';
+'require usteer_plus.wireless as wireless';
+
+function preserveUntouchedFlag(option) {
+	var parse = option.parse;
+	option.parse = function(sectionId) {
+		if (this.isActive(sectionId) && !this.forcewrite) {
+			var configured = this.cfgvalue(sectionId);
+			var entered = this.formvalue(sectionId);
+			var unchanged = configured == null
+				? String(entered) === String(this.default)
+				: String(configured) === String(entered);
+			if (unchanged) return Promise.resolve();
+		}
+		return parse.call(this, sectionId);
+	};
+}
 
 return view.extend({
 	m1: null,
@@ -12,11 +29,108 @@ return view.extend({
 	themeDisposer: null,
 	themeListener: null,
 	themeRoot: null,
+	profileSelect: null,
+	profileDescription: null,
+	profilePanel: null,
+	wirelessControls: null,
+
+	updateProfileState: function() {
+		if (!this.profileSelect || !this.rootEl) return;
+
+		var values = {};
+		profiles.fields.forEach(function(key) {
+			var input = this.rootEl.querySelector('[data-name="' + key + '"] input');
+			if (input) values[key] = input.value;
+		}, this);
+
+		if (profiles.fields.some(function(key) { return values[key] == null; }))
+			return;
+
+		var match = profiles.match(values);
+		var preset = profiles.presets.find(function(candidate) { return candidate.id === match.id; });
+		this.profileSelect.value = match.id;
+		this.profileDescription.textContent = preset ? preset.hint :
+			_('当前值为自定义配置；保存时保留手动输入。');
+	},
+
+	attachProfileTools: function() {
+		if (!this.rootEl) return;
+
+		var core = this.rootEl.querySelector('#cbi-usteer .cbi-section-node-tabbed [data-tab="core"]');
+		if (!core) return;
+
+		var profileOptions = [
+			E('option', { 'value': 'custom', 'disabled': 'disabled' }, _('自定义（手动值）'))
+		];
+		profiles.presets.forEach(function(preset) {
+			profileOptions.push(E('option', { 'value': preset.id }, preset.label));
+		});
+
+		var select = E('select', {
+			'id': 'ustp-profile-select',
+			'class': 'ustp-profile-select',
+			'aria-label': _('漫游策略预设')
+		}, profileOptions);
+
+		var description = E('p', { 'class': 'ustp-profile-description', 'aria-live': 'polite' });
+		var panel = E('section', { 'class': 'ustp-profile-tools' }, [
+			E('label', { 'for': 'ustp-profile-select', 'class': 'ustp-profile-label' }, _('漫游策略快捷方案')),
+			select,
+			description,
+			E('p', { 'class': 'ustp-profile-warning' },
+				_('积极方案和大户型方案启用低信号硬踢；若没有其他可用 AP，终端可能断网且无法自动恢复。'))
+		]);
+
+		select.addEventListener('change', function(ev) {
+			var preset = profiles.presets.find(function(candidate) { return candidate.id === ev.target.value; });
+			if (!preset) return;
+
+			profiles.fields.forEach(function(key) {
+				var input = this.rootEl.querySelector('[data-name="' + key + '"] input');
+				if (!input) return;
+				input.value = preset.values[key];
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				input.dispatchEvent(new Event('change', { bubbles: true }));
+			}, this);
+			this.updateProfileState();
+		}.bind(this));
+
+		this.profileSelect = select;
+		this.profileDescription = description;
+		this.profilePanel = panel;
+		core.insertBefore(panel, core.firstChild);
+		this.updateProfileState();
+	},
+
+	managedSsids: function() {
+		if (!this.rootEl) return [];
+		return Array.prototype.map.call(
+			this.rootEl.querySelectorAll('[data-name="ssid_list"] .cbi-dynlist > .item input[type="hidden"]'),
+			function(input) { return input.value; }
+		);
+	},
+
+	attachWirelessTools: function() {
+		if (!this.rootEl) return;
+
+		var core = this.rootEl.querySelector('#cbi-usteer .cbi-section-node-tabbed [data-tab="core"]');
+		if (!core || !this.profilePanel) return;
+
+		this.wirelessControls = wireless.create();
+		this.wirelessControls.update(this.managedSsids());
+		core.insertBefore(this.wirelessControls.element, this.profilePanel.nextSibling);
+	},
+
+	updateWirelessTargets: function() {
+		if (this.wirelessControls)
+			this.wirelessControls.update(this.managedSsids());
+	},
 
 	load: function() {
 		api.ensureCss();
 		return Promise.all([
 			uci.load('usteer'),
+			uci.load('wireless').catch(function() { return null; }),
 			uci.load('usteer_ui').catch(function() { return null; })
 		]);
 	},
@@ -39,32 +153,71 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 
-		s.tab('basic', _('基础与网络'));
-		s.tab('roam', _('漫游与防乒乓'));
-		s.tab('steer', _('频段引导与负载'));
-		s.tab('sync', _('同步与邻居报告'));
+		s.tab('core', _('核心参数'));
+		s.tab('advanced', _('高级参数（守护进程默认值）'));
 
 		var o;
 
-		/* Tab 1: 基础与网络 */
-		o = s.taboption('basic', widgets.NetworkSelect, 'network', _('监听网络接口'),
+		/* Core controls are intentionally limited to the managed SSIDs and seven policy values. */
+		o = s.taboption('core', form.DynamicList, 'ssid_list', _('纳管 SSID 列表'),
+			_('usteer 的空列表表示管理所有 SSID；无线快捷项只匹配列表中明确填写的 SSID。快捷方案不会修改此列表。'));
+
+		o = s.taboption('core', form.Value, 'signal_diff_threshold', _('信号差触发阈值 (dB)'),
+			_('目标 AP 信号需至少强于当前连接该值，避免 AP 间来回切换。'));
+		o.datatype = 'uinteger';
+		o.placeholder = '8';
+
+		o = s.taboption('core', form.Value, 'roam_scan_snr', _('触发扫描信号阈值 (dBm)'),
+			_('信号低于该值时开始扫描候选 AP；0 表示禁用扫描触发。'));
+		o.datatype = 'integer';
+		o.placeholder = '-65';
+
+		o = s.taboption('core', form.Value, 'roam_trigger_snr', _('触发漫游信号阈值 (dBm)'),
+			_('信号低于该值且存在更优 AP 时请求 802.11v BTM；0 表示禁用。'));
+		o.datatype = 'integer';
+		o.placeholder = '-70';
+
+		o = s.taboption('core', form.Value, 'roam_scan_timeout', _('扫描超时 (ms)'),
+			_('扫描耗尽后进入冷却；0 表示不冷却。该参数不保证断开终端；实际行为取决于 usteer 状态机。'));
+		o.datatype = 'uinteger';
+		o.placeholder = '30000';
+
+		o = s.taboption('core', form.Value, 'roam_kick_delay', _('漫游请求超时 (ms)'),
+			_('单位毫秒：10000 = 10 秒。实际是否断开由 usteer 策略决定。'));
+		o.datatype = 'uinteger';
+		o.placeholder = '10000';
+
+		o = s.taboption('core', form.Value, 'min_snr', _('最低维持信号硬踢线 (dBm)'),
+			_('低于此值会强制断开，不保证能重新连接；单 AP 覆盖边缘通常保持 0（关闭）。'));
+		o.datatype = 'integer';
+		o.placeholder = '0';
+
+		o = s.taboption('core', form.Value, 'min_snr_kick_delay', _('低信号硬踢延迟 (ms)'));
+		o.datatype = 'uinteger';
+		o.placeholder = '5000';
+
+		/* Advanced daemon settings stay editable without crowding the default view. */
+		o = s.taboption('advanced', widgets.NetworkSelect, 'network', _('监听网络接口'),
 			_('AP 间通过该二层接口的 UDP 16720 端口同步状态，通常为 lan。'));
 		o.nocreate = true;
 		o.default = 'lan';
 
-		o = s.taboption('basic', form.Flag, 'local_mode', _('仅本地模式 (local_mode)'),
+		o = s.taboption('advanced', form.Flag, 'local_mode', _('仅本地模式 (local_mode)'),
 			_('启用后不与其他 AP 协同，仅做本机频段引导。'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('basic', form.Flag, 'ipv6', _('启用 IPv6 同步'),
+		o = s.taboption('advanced', form.Flag, 'ipv6', _('启用 IPv6 同步'),
 			_('允许在 IPv6 链路本地地址上通信。'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('basic', form.Flag, 'syslog', _('输出到系统日志 (syslog)'),
+		o = s.taboption('advanced', form.Flag, 'syslog', _('输出到系统日志 (syslog)'),
 			_('开启后可通过 logread -e usteer 实时排查引导过程。'));
 		o.default = '1';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('basic', form.ListValue, 'debug_level', _('调试级别 (debug_level)'));
+		o = s.taboption('advanced', form.ListValue, 'debug_level', _('调试级别 (debug_level)'));
 		o.value('0', '0 - 致命错误 (Fatal)');
 		o.value('1', '1 - 基础信息 (Info)');
 		o.value('2', '2 - 调试 (Verbose)');
@@ -73,162 +226,126 @@ return view.extend({
 		o.value('5', '5 - 追踪 (All debug)');
 		o.default = '2';
 
-		o = s.taboption('basic', form.DynamicList, 'ssid_list', _('纳管 SSID 列表 (ssid_list)'),
-			_('留空则不按 SSID 过滤。可指定需要管理的 SSID，例如 Home-5G。'));
-
-		o = s.taboption('basic', form.DynamicList, 'event_log_types', _('事件日志类型'),
+		o = s.taboption('advanced', form.DynamicList, 'event_log_types', _('事件日志类型'),
 			_('可选过滤 usteer 上报的事件类型。'));
 
-		o = s.taboption('basic', form.Value, 'node_up_script', _('节点上线脚本'),
+		o = s.taboption('advanced', form.Value, 'node_up_script', _('节点上线脚本'),
 			_('可选：节点就绪时触发的外部脚本路径。'));
 		o.optional = true;
 
-		/* Tab 2: 漫游与防乒乓 */
-		o = s.taboption('roam', form.Value, 'signal_diff_threshold', _('信号差触发阈值 (dB)'),
-			_('核心防乒乓参数：目标 AP 信号必须比当前强至少该值才建议切换，推荐 8–12。'));
-		o.datatype = 'uinteger';
-		o.placeholder = '8';
-
-		o = s.taboption('roam', form.Value, 'roam_scan_snr', _('触发扫描信号阈值 (dBm)'),
-			_('终端信号低于该值时开始让其扫描候选 AP（填负值如 -65，填 0 禁用）。'));
-		o.datatype = 'integer';
-		o.placeholder = '-65';
-
-		o = s.taboption('roam', form.Value, 'roam_trigger_snr', _('触发漫游信号阈值 (dBm)'),
-			_('核心参数：信号低于该值且存在更优 AP 时下发 802.11v BTM 建议（通常比 scan 低 5 dB，如 -70；0 表示禁用）。'));
-		o.datatype = 'integer';
-		o.placeholder = '-70';
-
-		o = s.taboption('roam', form.Value, 'roam_kick_delay', _('漫游请求超时 (ms)'),
-			_('单位为毫秒：10000 = 10 秒。是否强制断开由 usteer 策略决定。'));
-		o.datatype = 'uinteger';
-		o.placeholder = '10000';
-
-		o = s.taboption('roam', form.Value, 'roam_scan_tries', _('扫描尝试次数'));
+		o = s.taboption('advanced', form.Value, 'roam_scan_tries', _('扫描尝试次数'));
 		o.datatype = 'uinteger';
 		o.placeholder = '3';
 
-		o = s.taboption('roam', form.Value, 'roam_scan_timeout', _('扫描超时 (ms)'));
-		o.datatype = 'uinteger';
-		o.placeholder = '30000';
-
-		o = s.taboption('roam', form.Value, 'roam_scan_interval', _('扫描间隔 (ms)'));
+		o = s.taboption('advanced', form.Value, 'roam_scan_interval', _('扫描间隔 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '10000';
 
-		o = s.taboption('roam', form.Value, 'roam_trigger_interval', _('漫游触发间隔 (ms)'));
+		o = s.taboption('advanced', form.Value, 'roam_trigger_interval', _('漫游触发间隔 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '60000';
 
-		o = s.taboption('roam', form.Value, 'roam_process_timeout', _('漫游流程超时 (ms)'));
+		o = s.taboption('advanced', form.Value, 'roam_process_timeout', _('漫游流程超时 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '5000';
 
-		o = s.taboption('roam', form.Value, 'min_connect_snr', _('最低允许连接信号 (dBm)'),
+		o = s.taboption('advanced', form.Value, 'min_connect_snr', _('最低允许连接信号 (dBm)'),
 			_('0 表示禁用；弱信号死角较多时建议保持 0。'));
 		o.datatype = 'integer';
 		o.placeholder = '0';
 
-		o = s.taboption('roam', form.Value, 'min_snr', _('最低维持信号硬踢线 (dBm)'),
-			_('低于此值会强制断开。单 AP 覆盖边缘易导致无限掉线，通常建议保持 0（关闭）。'));
-		o.datatype = 'integer';
-		o.placeholder = '0';
-
-		o = s.taboption('roam', form.Value, 'min_snr_kick_delay', _('低信号硬踢延迟 (ms)'));
-		o.datatype = 'uinteger';
-		o.placeholder = '5000';
-
-		o = s.taboption('roam', form.Value, 'steer_reject_timeout', _('引导拒绝退避时间 (ms)'));
+		o = s.taboption('advanced', form.Value, 'steer_reject_timeout', _('引导拒绝退避时间 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '60000';
 
-		o = s.taboption('roam', form.Value, 'initial_connect_delay', _('首次连接延迟 (ms)'));
+		o = s.taboption('advanced', form.Value, 'initial_connect_delay', _('首次连接延迟 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '0';
 
-		/* Tab 3: 频段引导与负载 */
-		o = s.taboption('steer', form.Flag, 'assoc_steering', _('关联阶段引导 (assoc_steering)'));
+		o = s.taboption('advanced', form.Flag, 'assoc_steering', _('关联阶段引导 (assoc_steering)'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('steer', form.Flag, 'probe_steering', _('探测阶段引导 (probe_steering)'));
+		o = s.taboption('advanced', form.Flag, 'probe_steering', _('探测阶段引导 (probe_steering)'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('steer', form.Value, 'band_steering_threshold', _('频段引导连接差阈值'));
+		o = s.taboption('advanced', form.Value, 'band_steering_threshold', _('频段引导连接差阈值'));
 		o.datatype = 'uinteger';
 		o.placeholder = '5';
 
-		o = s.taboption('steer', form.Value, 'band_steering_interval', _('频段引导间隔 (ms)'));
+		o = s.taboption('advanced', form.Value, 'band_steering_interval', _('频段引导间隔 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '120000';
 
-		o = s.taboption('steer', form.Value, 'band_steering_min_snr', _('频段引导最低 5G 信号 (dBm)'));
+		o = s.taboption('advanced', form.Value, 'band_steering_min_snr', _('频段引导最低 5G 信号 (dBm)'));
 		o.datatype = 'integer';
 		o.placeholder = '-60';
 
-		o = s.taboption('steer', form.Value, 'load_balancing_threshold', _('负载均衡连接差阈值'));
+		o = s.taboption('advanced', form.Value, 'load_balancing_threshold', _('负载均衡连接差阈值'));
 		o.datatype = 'uinteger';
 		o.placeholder = '0';
 
-		o = s.taboption('steer', form.Flag, 'load_kick_enabled', _('开启高负载踢出'),
+		o = s.taboption('advanced', form.Flag, 'load_kick_enabled', _('开启高负载踢出'),
 			_('家用多 AP 场景通常建议关闭。'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
-		o = s.taboption('steer', form.Value, 'load_kick_threshold', _('负载踢出阈值 (%)'));
+		o = s.taboption('advanced', form.Value, 'load_kick_threshold', _('负载踢出阈值 (%)'));
 		o.datatype = 'range(0,100)';
 		o.placeholder = '75';
 
-		o = s.taboption('steer', form.Value, 'load_kick_delay', _('负载踢出延迟 (ms)'));
+		o = s.taboption('advanced', form.Value, 'load_kick_delay', _('负载踢出延迟 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '10000';
 
-		o = s.taboption('steer', form.Value, 'load_kick_min_clients', _('负载踢出最少终端数'));
+		o = s.taboption('advanced', form.Value, 'load_kick_min_clients', _('负载踢出最少终端数'));
 		o.datatype = 'uinteger';
 		o.placeholder = '10';
 
-		o = s.taboption('steer', form.Value, 'load_kick_reason_code', _('负载踢出原因码'));
+		o = s.taboption('advanced', form.Value, 'load_kick_reason_code', _('负载踢出原因码'));
 		o.datatype = 'uinteger';
 		o.placeholder = '5';
 
-		/* Tab 4: 同步与邻居报告 */
-		o = s.taboption('sync', form.Value, 'max_neighbor_reports', _('最大 802.11k 邻居报告数'),
+		o = s.taboption('advanced', form.Value, 'max_neighbor_reports', _('最大 802.11k 邻居报告数'),
 			_('默认 8；AP 超过 8 台射频节点时可按需调大。'));
 		o.datatype = 'uinteger';
 		o.placeholder = '8';
 
-		o = s.taboption('sync', form.Value, 'remote_update_interval', _('远端状态广播间隔 (ms)'),
+		o = s.taboption('advanced', form.Value, 'remote_update_interval', _('远端状态广播间隔 (ms)'),
 			_('默认 1000ms。AP 数量较多时可适度调大以降低广播开销。'));
 		o.datatype = 'uinteger';
 		o.placeholder = '1000';
 
-		o = s.taboption('sync', form.Value, 'remote_node_timeout', _('远端节点超时（更新周期数）'));
+		o = s.taboption('advanced', form.Value, 'remote_node_timeout', _('远端节点超时（更新周期数）'));
 		o.datatype = 'uinteger';
 		o.placeholder = '10';
 
-		o = s.taboption('sync', form.Value, 'local_sta_timeout', _('本地终端超时 (ms)'));
+		o = s.taboption('advanced', form.Value, 'local_sta_timeout', _('本地终端超时 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '120000';
 
-		o = s.taboption('sync', form.Value, 'local_sta_update', _('本地终端状态更新间隔 (ms)'));
+		o = s.taboption('advanced', form.Value, 'local_sta_update', _('本地终端状态更新间隔 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '1000';
 
-		o = s.taboption('sync', form.Value, 'sta_block_timeout', _('终端阻止超时 (ms)'));
+		o = s.taboption('advanced', form.Value, 'sta_block_timeout', _('终端阻止超时 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '30000';
 
-		o = s.taboption('sync', form.Value, 'seen_policy_timeout', _('探测策略缓存超时 (ms)'));
+		o = s.taboption('advanced', form.Value, 'seen_policy_timeout', _('探测策略缓存超时 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '30000';
 
-		o = s.taboption('sync', form.Value, 'measurement_report_timeout', _('测量报告超时 (ms)'));
+		o = s.taboption('advanced', form.Value, 'measurement_report_timeout', _('测量报告超时 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '120000';
 
-		o = s.taboption('sync', form.Value, 'link_measurement_interval', _('链路测量间隔 (ms)'));
+		o = s.taboption('advanced', form.Value, 'link_measurement_interval', _('链路测量间隔 (ms)'));
 		o.datatype = 'uinteger';
 		o.placeholder = '30000';
 
-		o = s.taboption('sync', form.Value, 'max_retry_band', _('频段重试上限'));
+		o = s.taboption('advanced', form.Value, 'max_retry_band', _('频段重试上限'));
 		o.datatype = 'uinteger';
 		o.placeholder = '5';
 
@@ -259,6 +376,7 @@ return view.extend({
 
 		o = sg.option(form.Flag, 'show_unconnected', _('拓扑对比表默认显示未关联终端'));
 		o.default = '0';
+		preserveUntouchedFlag(o);
 
 		var sn = m2.section(form.GridSection, 'node', _('AP 节点别名与射频标注'));
 		sn.anonymous = true;
@@ -299,6 +417,17 @@ return view.extend({
 			]);
 			self.rootEl = root;
 			self.bindTheme(root);
+			root.addEventListener('input', function(ev) {
+				if (ev.target !== self.profileSelect) self.updateProfileState();
+			});
+			root.addEventListener('change', function(ev) {
+				if (ev.target !== self.profileSelect) self.updateProfileState();
+			});
+			root.addEventListener('cbi-dynlist-change', function() {
+				self.updateWirelessTargets();
+			});
+			self.attachProfileTools();
+			self.attachWirelessTools();
 			return root;
 		});
 	},
@@ -309,13 +438,43 @@ return view.extend({
 	},
 
 	handleSave: function() {
-		return Promise.all([ this.m1.save(), this.m2.save() ]);
+		var changes;
+		try {
+			changes = this.wirelessControls ?
+				this.wirelessControls.changes(this.managedSsids()) : [];
+		} catch (error) {
+			return Promise.reject(error);
+		}
+
+		changes.forEach(function(change) {
+			Object.keys(change.values).forEach(function(option) {
+				uci.set('wireless', change.sid, option, change.values[option]);
+			});
+		});
+
+		return this.m1.save().then(function() {
+			return this.m2.save();
+		}.bind(this)).then(function() {
+			this.profileSelect = null;
+			this.profileDescription = null;
+			this.profilePanel = null;
+			this.wirelessControls = null;
+			this.attachProfileTools();
+			this.attachWirelessTools();
+		}.bind(this));
 	},
 
 	handleReset: function() {
 		return Promise.all([
 			this.m1 ? this.m1.reset() : Promise.resolve(),
 			this.m2 ? this.m2.reset() : Promise.resolve()
-		]);
+		]).then(function() {
+			this.profileSelect = null;
+			this.profileDescription = null;
+			this.profilePanel = null;
+			this.wirelessControls = null;
+			this.attachProfileTools();
+			this.attachWirelessTools();
+		}.bind(this));
 	}
 });

@@ -27,3 +27,7 @@ jobs:
           node-version: 22
       - name: Run source checks
         run: node tests/check.mjs
+      - name: Run roaming profile checks
+        run: node tests/profiles.mjs
+      - name: Run wireless option tests
+        run: node --test tests/wireless.mjs
