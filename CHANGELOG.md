@@ -2,7 +2,12 @@
 
 ## 未发布
 
+### [#2](https://github.com/ZqinKing/luci-app-usteer-plus/issues/2) 终端能力与踢除重连
+
 - 增加本机终端的 BTM / 链路测量能力三态，并提供二次确认、重新核验关联状态的受限踢除操作。
+
+### [#3](https://github.com/ZqinKing/luci-app-usteer-plus/issues/3) 漫游预设、无线快捷设置与空口体检
+
 - 将常用漫游参数收拢到核心页，新增四套快捷方案和手动自定义状态；高级参数继续保留。
 - 增加纳管 AP 的 802.11k/v/r 快捷设置、Mobility Domain 校验及写入范围保护。
 - 插件写权限新增整个 `wireless` 配置包；无线快捷项载入时和提交改动前均核验权限，未获授权时仍可单独保存有权限的漫游设置。
