@@ -31,3 +31,5 @@ jobs:
         run: node tests/profiles.mjs
       - name: Run wireless option tests
         run: node --test tests/wireless.mjs
+      - name: Run radio health checks
+        run: node tests/radio-health.mjs
