@@ -25,6 +25,18 @@ return view.extend({
 	lastData: null,
 	rootEl: null,
 	contentEl: null,
+	themeDisposer: null,
+	themeListener: null,
+	themeRoot: null,
+
+	bindTheme: function(root) {
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
+		this.themeListener = function() {};
+		root.addEventListener('ustp-themechange', this.themeListener);
+		this.themeRoot = root;
+		this.themeDisposer = api.observeTheme(root);
+	},
 
 	load: function() {
 		api.ensureCss();
@@ -87,7 +99,7 @@ return view.extend({
 				E('td', {}, n.noise ? (n.noise + ' dBm') : '-'),
 				E('td', {}, '↗' + n.roam_source + ' / ↙' + n.roam_target)
 			]);
-		}) : [ E('tr', {}, E('td', { 'colspan': '8', 'style': 'text-align:center;color:#94a3b8;padding:18px' }, _('无射频节点数据'))) ];
+		}) : [ E('tr', {}, E('td', { 'colspan': '8', 'class': 'ustp-empty-cell', 'style': 'padding:18px' }, _('无射频节点数据'))) ];
 
 		var nodesPanel = E('div', { 'class': 'ustp-panel' }, [
 			E('div', { 'class': 'ustp-panel-head' }, [
@@ -130,8 +142,8 @@ return view.extend({
 		];
 		data.nodes.forEach(function(n) {
 			hearingHeaders.push(E('th', {}, [
-				E('div', {}, n.displayName),
-				E('div', { 'style': 'font-size:10.5px;color:#64748b' }, n.shortBand + (n.channel ? ' CH.' + n.channel : ''))
+					E('div', {}, n.displayName),
+					E('div', { 'class': 'ustp-table-caption' }, n.shortBand + (n.channel ? ' CH.' + n.channel : ''))
 			]));
 		});
 		hearingHeaders.push(E('th', {}, _('最近可见')));
@@ -147,7 +159,7 @@ return view.extend({
 			var cols = [
 				E('td', {}, [
 					E('div', { 'style': 'font-weight:500' }, c.name),
-					E('div', { 'class': 'ustp-mono', 'style': 'color:#94a3b8;font-size:11px' }, c.mac.toUpperCase() + (c.ip ? ' · ' + c.ip : ''))
+					E('div', { 'class': 'ustp-mono ustp-table-caption' }, c.mac.toUpperCase() + (c.ip ? ' · ' + c.ip : ''))
 				]),
 				E('td', {}, c.connected
 					? E('span', { 'class': 'ustp-pill ustp-pill-ok' }, _('已连接'))
@@ -158,7 +170,7 @@ return view.extend({
 			data.nodes.forEach(function(n) {
 				var info = c.nodes[n.nodeKey] || (n.altKey ? c.nodes[n.altKey] : null);
 				if (!info || typeof info.signal !== 'number') {
-					cols.push(E('td', { 'style': 'color:#64748b' }, '-'));
+					cols.push(E('td', { 'class': 'ustp-text-muted' }, '-'));
 					return;
 				}
 				var g = api.signalGrade(info.signal, data.config);
@@ -168,7 +180,7 @@ return view.extend({
 				}, info.signal + ' dBm')));
 			});
 
-			cols.push(E('td', { 'style': 'color:#94a3b8' }, maxSeen !== null ? formatAge(maxSeen) : '-'));
+			cols.push(E('td', { 'class': 'ustp-text-muted' }, maxSeen !== null ? formatAge(maxSeen) : '-'));
 
 			hearingRows.push(E('tr', {
 				'class': 'is-expandable',
@@ -189,7 +201,7 @@ return view.extend({
 		});
 
 		if (!hearingRows.length) {
-			hearingRows.push(E('tr', {}, E('td', { 'colspan': String(hearingHeaders.length), 'style': 'text-align:center;color:#94a3b8;padding:18px' }, _('没有匹配的终端记录'))));
+			hearingRows.push(E('tr', {}, E('td', { 'colspan': String(hearingHeaders.length), 'class': 'ustp-empty-cell', 'style': 'padding:18px' }, _('没有匹配的终端记录'))));
 		}
 
 		var clientsPanel = E('div', { 'class': 'ustp-panel' }, [
@@ -252,6 +264,7 @@ return view.extend({
 
 		var root = E('div', { 'class': 'ustp-root' }, [ topbar, content ]);
 		this.rootEl = root;
+		this.bindTheme(root);
 
 		poll.add(function() {
 			if (document.hidden) return Promise.resolve();
@@ -262,5 +275,10 @@ return view.extend({
 		}, data.uiCfg.refresh_interval || 3);
 
 		return root;
+	},
+
+	remove: function() {
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
 	}
 });

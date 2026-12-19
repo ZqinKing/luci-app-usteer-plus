@@ -3,10 +3,78 @@ import { readFile } from 'node:fs/promises';
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 const apiSource = await read('../htdocs/luci-static/resources/usteer_plus/api.js');
+const themeSource = await read('../htdocs/luci-static/resources/usteer_plus/theme.js');
 const rpcCalls = new Map();
 const uiConfig = { global: { refresh_interval: '7', gateway_label: 'Home', show_unconnected: '1' } };
+const computedStyles = new Map();
+const themeDocument = {
+	documentElement: { parentElement: null },
+	body: null,
+	head: { appendChild: () => {} },
+	defaultView: {
+		getComputedStyle: (element) => computedStyles.get(element) ?? {
+			backgroundColor: 'transparent',
+			color: 'rgb(20, 23, 26)'
+		},
+		matchMedia: () => ({ matches: false })
+	},
+	getElementById: () => null,
+	createElement: (tagName) => ({
+		tagName: tagName.toUpperCase(),
+		style: {},
+		parentElement: null
+	}),
+	querySelectorAll: () => [],
+	createEvent: () => ({
+		initEvent: () => {}
+	})
+};
+themeDocument.body = {
+	parentElement: themeDocument.documentElement,
+	appendChild: (element) => {
+		element.parentElement = themeDocument.body;
+		computedStyles.set(element, {
+			backgroundColor: 'transparent',
+			color: 'rgb(75, 102, 0)'
+		});
+	},
+	removeChild: (element) => {
+		element.parentElement = null;
+	}
+};
+computedStyles.set(themeDocument.documentElement, {
+	backgroundColor: 'rgb(233, 236, 239)',
+	color: 'rgb(20, 23, 26)'
+});
+computedStyles.set(themeDocument.body, {
+	backgroundColor: 'rgb(233, 236, 239)',
+	color: 'rgb(20, 23, 26)'
+});
+const themeRoot = {
+	parentElement: themeDocument.body,
+	style: {
+		values: {},
+		setProperty: (name, value) => {
+			themeRoot.style.values[name] = value;
+		}
+	},
+	attributes: {},
+	contains: () => false,
+	getAttribute: (name) => themeRoot.attributes[name] ?? null,
+	setAttribute: (name, value) => {
+		themeRoot.attributes[name] = value;
+	},
+	dispatchCount: 0,
+	dispatchEvent: () => {
+		themeRoot.dispatchCount++;
+	}
+};
+const theme = new Function('baseclass', 'document', themeSource)(
+	{ extend: (methods) => methods },
+	themeDocument
+);
 const api = new Function(
-	'baseclass', 'rpc', 'uci', 'document', 'L',
+	'baseclass', 'rpc', 'uci', 'document', 'L', 'theme',
 	apiSource,
 )({
 		extend: (module) => module
@@ -19,13 +87,32 @@ const api = new Function(
 			? uiConfig[section] ?? null
 			: uiConfig[section]?.[option] ?? null,
 		sections: (_config, type) => type === 'node' ? [] : []
-	}, {
-		getElementById: () => null,
-		createElement: () => ({})
-	}, {
+	},
+	themeDocument, {
 		resource: (path) => path
-	}
+	},
+	theme
 );
+
+const lightTheme = api.applyTheme(themeRoot);
+assert.equal(lightTheme.dark, false);
+assert.equal(themeRoot.attributes['data-ustp-theme'], 'light');
+assert.equal(themeRoot.style.values['--ustp-bg'], 'rgb(233, 236, 239)');
+assert.equal(themeRoot.style.values['--ustp-accent'], 'rgb(75, 102, 0)');
+assert.equal(themeRoot.style.values['--ustp-accent-text'], 'rgb(28, 35, 22)');
+assert.equal(themeRoot.dispatchCount, 1);
+api.applyTheme(themeRoot);
+assert.equal(themeRoot.dispatchCount, 1, 'unchanged host colors do not emit duplicate theme events');
+
+computedStyles.set(themeDocument.body, {
+	backgroundColor: 'rgb(13, 14, 16)',
+	color: 'rgb(232, 234, 237)'
+});
+const darkTheme = api.applyTheme(themeRoot);
+assert.equal(darkTheme.dark, true);
+assert.equal(themeRoot.attributes['data-ustp-theme'], 'dark');
+assert.equal(themeRoot.style.values['--ustp-bg'], 'rgb(13, 14, 16)');
+assert.equal(themeRoot.dispatchCount, 2, 'host color changes emit a theme event');
 
 assert.deepEqual(api.freqToBandAndChannel(2412), { band: '2.4GHz', shortBand: '2.4G', channel: 1 });
 assert.equal(api.freqToBandAndChannel(5955).channel, 1);

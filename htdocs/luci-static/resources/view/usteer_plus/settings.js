@@ -8,6 +8,10 @@
 return view.extend({
 	m1: null,
 	m2: null,
+	rootEl: null,
+	themeDisposer: null,
+	themeListener: null,
+	themeRoot: null,
 
 	load: function() {
 		api.ensureCss();
@@ -17,7 +21,17 @@ return view.extend({
 		]);
 	},
 
+	bindTheme: function(root) {
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
+		this.themeListener = function() {};
+		root.addEventListener('ustp-themechange', this.themeListener);
+		this.themeRoot = root;
+		this.themeDisposer = api.observeTheme(root);
+	},
+
 	render: function() {
+		var self = this;
 		var m1 = new form.Map('usteer', _('Usteer 核心参数配置'),
 			_('直接读写 /etc/config/usteer。信号阈值为负时表示 RSSI（dBm），正值表示信噪比（dB）。'));
 
@@ -279,11 +293,19 @@ return view.extend({
 		this.m2 = m2;
 
 		return Promise.all([ m1.render(), m2.render() ]).then(function(nodes) {
-			return E('div', { 'class': 'ustp-root ustp-settings' }, [
+			var root = E('div', { 'class': 'ustp-root ustp-settings' }, [
 				nodes[0],
 				nodes[1]
 			]);
+			self.rootEl = root;
+			self.bindTheme(root);
+			return root;
 		});
+	},
+
+	remove: function() {
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
 	},
 
 	handleSave: function() {

@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require uci';
+'require usteer_plus.theme as theme';
 
 var MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 
@@ -627,6 +628,8 @@ function getStatus() {
 
 return baseclass.extend({
 	ensureCss: ensureCss,
+	applyTheme: theme.applyTheme,
+	observeTheme: theme.observeTheme,
 	getStatus: getStatus,
 	signalGrade: signalGrade,
 	signalPercent: signalPercent,

@@ -57,11 +57,25 @@ function statusBadge(status) {
 	return E('span', { 'class': 'ustp-pill' }, _('未关联'));
 }
 
-function signalColor(grade) {
-	if (grade === 'good') return '#22c55e';
-	if (grade === 'warn') return '#f59e0b';
-	if (grade === 'bad') return '#ef4444';
-	return '#64748b';
+function themeColors(root) {
+	var style = root && getComputedStyle(root);
+	function value(name, fallback) {
+		return style ? (style.getPropertyValue(name).trim() || fallback) : fallback;
+	}
+	return {
+		accent: value('--ustp-accent', '#4b6600'),
+		green: value('--ustp-green', '#0b7f6c'),
+		amber: value('--ustp-amber', '#875000'),
+		red: value('--ustp-red', '#b02525'),
+		muted: value('--ustp-muted', '#5f666f')
+	};
+}
+
+function signalColor(grade, colors) {
+	if (grade === 'good') return colors.green;
+	if (grade === 'warn') return colors.amber;
+	if (grade === 'bad') return colors.red;
+	return colors.muted;
 }
 
 function drawBadgeLabel(svg, x, y, text, isSteer) {
@@ -98,6 +112,21 @@ return view.extend({
 	resizeObserver: null,
 	rafId: null,
 	refs: {},
+	themeDisposer: null,
+	themeListener: null,
+	themeRoot: null,
+
+	bindTheme: function(root) {
+		var self = this;
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
+		this.themeListener = function() {
+			self.scheduleDraw();
+		};
+		root.addEventListener('ustp-themechange', this.themeListener);
+		this.themeRoot = root;
+		this.themeDisposer = api.observeTheme(root);
+	},
 
 	load: function() {
 		api.ensureCss();
@@ -125,6 +154,7 @@ return view.extend({
 
 		var cRect = canvas.getBoundingClientRect();
 		if (cRect.width < 10 || cRect.height < 10) return;
+		var colors = themeColors(this.refs.root);
 
 		svg.setAttribute('viewBox', '0 0 ' + cRect.width + ' ' + cRect.height);
 		while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -142,7 +172,7 @@ return view.extend({
 			markerHeight: '6.5',
 			orient: 'auto-start-reverse'
 		});
-		marker.appendChild(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', fill: '#f59e0b' }));
+		marker.appendChild(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', fill: colors.amber }));
 		defs.appendChild(marker);
 		svg.appendChild(defs);
 
@@ -172,13 +202,13 @@ return view.extend({
 				svg.appendChild(svgEl('path', {
 					d: d,
 					fill: 'none',
-					stroke: '#38bdf8',
+					stroke: colors.accent,
 					'stroke-width': '2',
 					'stroke-opacity': '0.78'
 				}));
-				svg.appendChild(svgEl('circle', { cx: apTop.x, cy: apTop.y, r: '3.2', fill: '#38bdf8' }));
+				svg.appendChild(svgEl('circle', { cx: apTop.x, cy: apTop.y, r: '3.2', fill: colors.accent }));
 			});
-			svg.appendChild(svgEl('circle', { cx: gp.x, cy: gp.y, r: '3.2', fill: '#38bdf8' }));
+			svg.appendChild(svgEl('circle', { cx: gp.x, cy: gp.y, r: '3.2', fill: colors.accent }));
 		}
 
 		/* 2. 相邻 AP 间水平有线回程标识线 */
@@ -193,12 +223,12 @@ return view.extend({
 				var p2 = anchor(bEl, 'left');
 				svg.appendChild(svgEl('line', {
 					x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
-					stroke: '#38bdf8',
+					stroke: colors.accent,
 					'stroke-width': '1.6',
 					'stroke-opacity': '0.55'
 				}));
-				svg.appendChild(svgEl('circle', { cx: p1.x, cy: p1.y, r: '2.8', fill: '#38bdf8' }));
-				svg.appendChild(svgEl('circle', { cx: p2.x, cy: p2.y, r: '2.8', fill: '#38bdf8' }));
+				svg.appendChild(svgEl('circle', { cx: p1.x, cy: p1.y, r: '2.8', fill: colors.accent }));
+				svg.appendChild(svgEl('circle', { cx: p2.x, cy: p2.y, r: '2.8', fill: colors.accent }));
 				drawBadgeLabel(svg, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 14, data.uiCfg.backhaul_label || '有线回程', false);
 			}
 		}
@@ -214,7 +244,7 @@ return view.extend({
 				if (!cEl) return;
 				var cTop = anchor(cEl, 'top');
 				var grade = api.signalGrade(c.currentSignal, data.config);
-				var color = signalColor(grade);
+				var color = signalColor(grade, colors);
 				var midY = apBot.y + (cTop.y - apBot.y) * 0.55;
 				var d = 'M ' + apBot.x + ' ' + apBot.y +
 					' C ' + apBot.x + ' ' + midY + ', ' + cTop.x + ' ' + midY + ', ' + cTop.x + ' ' + cTop.y;
@@ -246,7 +276,7 @@ return view.extend({
 			svg.appendChild(svgEl('path', {
 				d: d,
 				fill: 'none',
-				stroke: '#f59e0b',
+				stroke: colors.amber,
 				'stroke-width': '2.1',
 				'stroke-dasharray': '6 6',
 				'marker-end': 'url(#ustp-arrow-amber)',
@@ -306,7 +336,7 @@ return view.extend({
 			E('span', { 'class': 'ustp-policy-chip' }, [ 'kick_delay: ', E('strong', {}, cfg.roam_kick_delay === null ? '-' : (cfg.roam_kick_delay / 1000) + 's') ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ _('模式: '), E('strong', {}, cfg.local_mode ? _('单机频段引导') : _('跨 AP 协同')) ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ _('已关联终端: '), E('strong', {}, String(connectedCount)) ]),
-			steeringCount > 0 ? E('span', { 'class': 'ustp-policy-chip' }, [ _('建议漫游: '), E('strong', { 'style': 'color:#fcd34d' }, String(steeringCount)) ]) : ''
+			steeringCount > 0 ? E('span', { 'class': 'ustp-policy-chip' }, [ _('建议漫游: '), E('strong', { 'class': 'ustp-text-warn' }, String(steeringCount)) ]) : ''
 		]);
 
 		var gwText = data.uiCfg.gateway_label || '主路由';
@@ -435,7 +465,7 @@ return view.extend({
 					c.ip ? E('div', { 'class': 'ustp-ap-host' }, c.ip) : ''
 				]),
 				E('td', { 'class': 'ustp-mono' }, c.mac.toUpperCase()),
-				E('td', {}, c.connected ? c.currentHostName : E('span', { 'style': 'color:#64748b' }, '-'))
+				E('td', {}, c.connected ? c.currentHostName : E('span', { 'class': 'ustp-text-muted' }, '-'))
 			];
 
 			data.hosts.forEach(function(h) {
@@ -452,17 +482,17 @@ return view.extend({
 			});
 
 			var diffText = '-';
-			var diffStyle = 'color:#94a3b8';
+			var diffClass = 'ustp-text-muted';
 			if (c.diff !== null && c.bestOther) {
 				diffText = (c.diff >= 0 ? '+' : '') + c.diff + ' dB' + (c.roamStatus === 'steering' ? ' → ' + c.bestOther.hostName : '');
-				if (c.roamStatus === 'steering') diffStyle = 'color:#fcd34d;font-weight:600';
-				else if (c.diff > 0) diffStyle = 'color:#7dd3fc';
+				if (c.roamStatus === 'steering') diffClass = 'ustp-text-warn ustp-text-strong';
+				else if (c.diff > 0) diffClass = 'ustp-text-accent';
 			}
-			tds.push(E('td', { 'style': diffStyle }, diffText));
+			tds.push(E('td', { 'class': diffClass }, diffText));
 			tds.push(E('td', {}, statusBadge(c.roamStatus)));
 
 			return E('tr', {}, tds);
-		}) : [ E('tr', {}, E('td', { 'colspan': String(headerCols.length), 'style': 'text-align:center;color:#94a3b8;padding:22px' }, _('当前筛选条件下无终端数据'))) ];
+		}) : [ E('tr', {}, E('td', { 'colspan': String(headerCols.length), 'class': 'ustp-empty-cell', 'style': 'padding:22px' }, _('当前筛选条件下无终端数据'))) ];
 
 		var panel = E('div', { 'class': 'ustp-panel' }, [
 			E('div', { 'class': 'ustp-panel-head' }, [
@@ -506,6 +536,7 @@ return view.extend({
 		this.refs.root = root;
 		this.lastData = data;
 		this.filterMode = data.uiCfg.show_unconnected ? 'all' : 'connected';
+		this.bindTheme(root);
 
 		dom.content(root, this.buildTopologyContent(data));
 
@@ -527,5 +558,12 @@ return view.extend({
 		}, data.uiCfg.refresh_interval || 3);
 
 		return root;
+	},
+
+	remove: function() {
+		if (this.themeDisposer) this.themeDisposer();
+		if (this.themeListener && this.themeRoot) this.themeRoot.removeEventListener('ustp-themechange', this.themeListener);
+		if (this.resizeObserver) this.resizeObserver.disconnect();
+		if (this.rafId) cancelAnimationFrame(this.rafId);
 	}
 });
