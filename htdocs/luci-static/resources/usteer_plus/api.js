@@ -73,6 +73,13 @@ var callIwInfo = rpc.declare({
 	expect: { '': {} }
 });
 
+var callSessionAccess = rpc.declare({
+	object: 'session',
+	method: 'access',
+	params: [ 'scope', 'object', 'function' ],
+	expect: { access: false }
+});
+
 function isPlainObject(v) {
 	return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
@@ -84,6 +91,35 @@ function toInt(v, fallback) {
 
 function normMac(mac) {
 	return (mac || '').toString().trim().toLowerCase();
+}
+
+function hostapdObject(nodeKey) {
+	return nodeKey.indexOf('hostapd.') === 0 ? nodeKey : 'hostapd.' + nodeKey;
+}
+
+function connectedNodeKeys(rawClients, mac) {
+	var matches = [];
+	if (!isPlainObject(rawClients)) return matches;
+
+	Object.keys(rawClients).forEach(function(key) {
+		var val = rawClients[key];
+		if (!isPlainObject(val)) return;
+
+		if (MAC_RE.test(key) && normMac(key) === mac) {
+			Object.keys(val).forEach(function(nodeKey) {
+				if (isPlainObject(val[nodeKey])) matches.push(nodeKey);
+			});
+			return;
+		}
+
+		Object.keys(val).forEach(function(clientMac) {
+			if (MAC_RE.test(clientMac) && normMac(clientMac) === mac && isPlainObject(val[clientMac])) {
+				matches.push(key);
+			}
+		});
+	});
+
+	return matches;
 }
 
 function freqToBandAndChannel(freq) {
@@ -275,6 +311,23 @@ function mergeClientNode(nodeDict, nodeKey, info, forceConnected) {
 	var sig = (typeof info.signal === 'number') ? info.signal : prev.signal;
 	if (sig === 0) sig = undefined;
 	var connected = forceConnected ? true : Boolean(info.connected || prev.connected);
+	var rrm = isPlainObject(info.rrm) ? info.rrm : {};
+	var reportedBtm = Object.prototype.hasOwnProperty.call(info, 'btm')
+		? (typeof info.btm === 'boolean' ? info.btm : null)
+		: (Object.prototype.hasOwnProperty.call(info, 'bss_transition')
+			? (typeof info.bss_transition === 'boolean' ? info.bss_transition : null)
+			: (Object.prototype.hasOwnProperty.call(info, 'bss-transition-management')
+				? (typeof info['bss-transition-management'] === 'boolean' ? info['bss-transition-management'] : null)
+				: undefined));
+	var reportedLinkMeasurement = Object.prototype.hasOwnProperty.call(info, 'link_measurement')
+		? (typeof info.link_measurement === 'boolean' ? info.link_measurement : null)
+		: (Object.prototype.hasOwnProperty.call(info, 'link-measurement')
+			? (typeof info['link-measurement'] === 'boolean' ? info['link-measurement'] : null)
+			: (Object.prototype.hasOwnProperty.call(rrm, 'link_measurement')
+				? (typeof rrm.link_measurement === 'boolean' ? rrm.link_measurement : null)
+				: (Object.prototype.hasOwnProperty.call(rrm, 'link-measurement')
+					? (typeof rrm['link-measurement'] === 'boolean' ? rrm['link-measurement'] : null)
+					: undefined)));
 
 	nodeDict[nodeKey] = {
 		connected: connected,
@@ -282,6 +335,8 @@ function mergeClientNode(nodeDict, nodeKey, info, forceConnected) {
 		seen: info.seen !== undefined ? info.seen : prev.seen,
 		created: info.created !== undefined ? info.created : prev.created,
 		last_connected: info.last_connected !== undefined ? info.last_connected : prev.last_connected,
+		btm: reportedBtm !== undefined ? reportedBtm : prev.btm,
+		linkMeasurement: reportedLinkMeasurement !== undefined ? reportedLinkMeasurement : prev.linkMeasurement,
 		roam_events: info.roam_events || prev.roam_events || null,
 		measurements: info.measurements || prev.measurements || null,
 		raw: info
@@ -553,6 +608,9 @@ function getStatus() {
 			var diffThreshold = config.signal_diff_threshold > 0 ? config.signal_diff_threshold : 8;
 			var triggerSnr = config.roam_trigger_snr;
 			var scanSnr = config.roam_scan_snr;
+			var connectedNodes = connectedNodeKeys(rawConnClients, mac);
+			var localNodeKey = connectedNodes.length === 1 && isPlainObject(rawLocal[connectedNodes[0]])
+				? connectedNodes[0] : null;
 
 			var roamStatus = 'idle';
 			if (connectedHost) {
@@ -575,9 +633,13 @@ function getStatus() {
 				ip: (Array.isArray(hint.ipaddrs) && hint.ipaddrs[0]) || '',
 				deviceType: guessDeviceType(name),
 				connected: Boolean(connectedHost),
+				btm: connectedNode && typeof connectedNode.info.btm === 'boolean' ? connectedNode.info.btm : null,
+				linkMeasurement: connectedNode && typeof connectedNode.info.linkMeasurement === 'boolean' ? connectedNode.info.linkMeasurement : null,
 				currentHostId: connectedHost ? connectedHost.hostId : null,
 				currentHostName: connectedHost ? connectedHost.displayName : '-',
 				currentNodeKey: connectedNode ? connectedNode.node.nodeKey : null,
+				localNodeKey: localNodeKey,
+				kickAllowed: false,
 				currentBand: connectedNode ? connectedNode.node.band : '-',
 				currentShortBand: connectedNode ? connectedNode.node.shortBand : '-',
 				currentSsid: connectedNode ? connectedNode.node.ssid : '-',
@@ -611,18 +673,79 @@ function getStatus() {
 		var remoteCount = isPlainObject(rawRemoteHosts) ? Object.keys(rawRemoteHosts).length :
 			(Array.isArray(rawRemoteHosts) ? rawRemoteHosts.length : Math.max(0, hosts.length - 1));
 
-		return {
-			synced: synced,
-			remoteCount: remoteCount,
-			localHostname: localHostname,
-			gateway: gateway,
-			config: config,
-			uiCfg: uiCfg,
-			hosts: hosts,
-			nodes: nodes,
-			clients: clients,
-			updatedAt: new Date()
-		};
+		var localNodeKeys = [];
+		clients.forEach(function(client) {
+			if (client.localNodeKey && localNodeKeys.indexOf(client.localNodeKey) === -1) {
+				localNodeKeys.push(client.localNodeKey);
+			}
+		});
+
+		return Promise.all(localNodeKeys.map(function(nodeKey) {
+			return safeCall(function() {
+				return callSessionAccess('ubus', hostapdObject(nodeKey), 'del_client');
+			}, false).then(function(allowed) {
+				return { nodeKey: nodeKey, allowed: allowed === true };
+			});
+		})).then(function(access) {
+			var allowedByNode = {};
+			access.forEach(function(entry) {
+				allowedByNode[entry.nodeKey] = entry.allowed;
+			});
+			clients.forEach(function(client) {
+				client.kickAllowed = client.localNodeKey ? allowedByNode[client.localNodeKey] === true : false;
+			});
+
+			return {
+				synced: synced,
+				remoteCount: remoteCount,
+				localHostname: localHostname,
+				gateway: gateway,
+				config: config,
+				uiCfg: uiCfg,
+				hosts: hosts,
+				nodes: nodes,
+				clients: clients,
+				updatedAt: new Date()
+			};
+		});
+	});
+}
+
+function kickClient(mac, nodeKey) {
+	if (typeof mac !== 'string' || !MAC_RE.test(normMac(mac)) ||
+		typeof nodeKey !== 'string' || !nodeKey || nodeKey.indexOf('#') !== -1) {
+		return Promise.reject(new Error('终端或本机 AP 信息无效。'));
+	}
+
+	var clientMac = normMac(mac);
+	return Promise.all([ callLocalInfo(), callConnectedClients() ]).then(function(state) {
+		var localInfo = state[0];
+		var connectedClients = state[1];
+		if (!isPlainObject(localInfo) || !isPlainObject(localInfo[nodeKey])) {
+			throw new Error('本机 AP 状态已变化，请刷新后重试。');
+		}
+
+		var connectedNodes = connectedNodeKeys(connectedClients, clientMac);
+		if (connectedNodes.length !== 1 || connectedNodes[0] !== nodeKey) {
+			throw new Error('终端已离开本机 AP 或关联状态不明确，请刷新后重试。');
+		}
+
+		var object = hostapdObject(nodeKey);
+		return Promise.resolve(callSessionAccess('ubus', object, 'del_client')).then(function(allowed) {
+			if (allowed !== true) throw new Error('当前会话没有踢除终端的权限。');
+
+			return rpc.declare({
+				object: object,
+				method: 'del_client',
+				params: [ 'addr', 'reason', 'deauth', 'ban_time' ],
+				expect: { '': {} }
+			})(clientMac, 5, true, 10000);
+		}).then(function(result) {
+			if (isPlainObject(result) && result.error) {
+				throw new Error(typeof result.error === 'string' ? result.error : 'hostapd del_client failed');
+			}
+			return result;
+		});
 	});
 }
 
@@ -631,6 +754,7 @@ return baseclass.extend({
 	applyTheme: theme.applyTheme,
 	observeTheme: theme.observeTheme,
 	getStatus: getStatus,
+	kickClient: kickClient,
 	signalGrade: signalGrade,
 	signalPercent: signalPercent,
 	freqToBandAndChannel: freqToBandAndChannel

@@ -22,6 +22,8 @@ return view.extend({
 	searchText: '',
 	onlyConnected: false,
 	expandedMac: null,
+	pendingKickMac: null,
+	kickFeedback: '',
 	lastData: null,
 	rootEl: null,
 	contentEl: null,
@@ -138,7 +140,10 @@ return view.extend({
 		var hearingHeaders = [
 			E('th', {}, _('终端 / MAC')),
 			E('th', {}, _('状态')),
-			E('th', {}, _('当前归属'))
+			E('th', {}, _('BTM (11v)')),
+			E('th', {}, _('链路测量 (11k)')),
+			E('th', {}, _('当前归属')),
+			E('th', {}, _('操作'))
 		];
 		data.nodes.forEach(function(n) {
 			hearingHeaders.push(E('th', {}, [
@@ -164,8 +169,51 @@ return view.extend({
 				E('td', {}, c.connected
 					? E('span', { 'class': 'ustp-pill ustp-pill-ok' }, _('已连接'))
 					: E('span', { 'class': 'ustp-pill' }, _('探测可见'))),
+				E('td', {}, c.btm === true ? _('支持') : (c.btm === false ? _('不支持') : _('未知'))),
+				E('td', {}, c.linkMeasurement === true ? _('支持') : (c.linkMeasurement === false ? _('不支持') : _('未知'))),
 				E('td', {}, c.connected ? c.currentHostName : '-')
 			];
+
+			if (c.localNodeKey && c.kickAllowed) {
+				var pending = self.pendingKickMac === c.mac;
+				var kickButtonAttrs = {
+					'type': 'button',
+					'class': 'ustp-btn',
+					'click': function(ev) {
+						ev.stopPropagation();
+						if (self.pendingKickMac) return;
+
+						var prompt = _('确定从本机 AP ') + data.localHostname + '（' + c.localNodeKey +
+							_('）踢除终端 ') + c.mac.toUpperCase() +
+							_('？终端会断开，约 10 秒无法联网；此操作不保证终端漫游到其他 AP。');
+						if (!window.confirm(prompt)) return;
+
+						self.pendingKickMac = c.mac;
+						self.kickFeedback = '';
+						self.rerender();
+						api.kickClient(c.mac, c.localNodeKey).then(function() {
+							self.kickFeedback = _('已提交踢除请求。');
+						}, function(error) {
+							self.kickFeedback = _('操作失败：') +
+								(error && error.message ? error.message : _('未知错误'));
+						}).then(function() {
+							return api.getStatus().then(function(next) {
+								self.lastData = next;
+							}, function() {
+								self.kickFeedback += _(' 状态刷新失败。');
+							});
+						}).then(function() {
+							self.pendingKickMac = null;
+							self.rerender();
+						});
+					}
+				};
+				if (pending) kickButtonAttrs.disabled = 'disabled';
+				cols.push(E('td', {}, E('button', kickButtonAttrs,
+					pending ? _('处理中…') : _('踢除重连'))));
+			} else {
+				cols.push(E('td', {}, '-'));
+			}
 
 			data.nodes.forEach(function(n) {
 				var info = c.nodes[n.nodeKey] || (n.altKey ? c.nodes[n.altKey] : null);
@@ -208,7 +256,8 @@ return view.extend({
 			E('div', { 'class': 'ustp-panel-head' }, [
 				E('div', {}, [
 					E('h3', { 'class': 'ustp-panel-title' }, _('终端 Hearing 矩阵')),
-					E('div', { 'class': 'ustp-panel-desc' }, _('点击任意行可展开查看各节点上报的原始测量 JSON。加粗下划线表示当前关联射频。'))
+					E('div', { 'class': 'ustp-panel-desc' }, _('点击任意行可展开查看各节点上报的原始测量 JSON。加粗下划线表示当前关联射频。')),
+					self.kickFeedback ? E('div', { 'class': 'ustp-panel-desc' }, self.kickFeedback) : null
 				])
 			]),
 			E('div', { 'class': 'ustp-table-wrap' }, [

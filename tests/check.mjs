@@ -5,6 +5,7 @@ const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 const apiSource = await read('../htdocs/luci-static/resources/usteer_plus/api.js');
 const themeSource = await read('../htdocs/luci-static/resources/usteer_plus/theme.js');
 const rpcCalls = new Map();
+const rpcRequests = [];
 const uiConfig = { global: { refresh_interval: '7', gateway_label: 'Home', show_unconnected: '1' } };
 const computedStyles = new Map();
 const themeDocument = {
@@ -79,8 +80,10 @@ const api = new Function(
 )({
 		extend: (module) => module
 	}, {
-		declare: (spec) => (...args) =>
-			rpcCalls.get(`${spec.object}.${spec.method}`)?.(...args) ?? {}
+		declare: (spec) => (...args) => {
+			rpcRequests.push({ object: spec.object, method: spec.method, args });
+			return rpcCalls.get(`${spec.object}.${spec.method}`)?.(...args) ?? {};
+		}
 	}, {
 		load: async () => {},
 		get: (_config, section, option) => option === undefined
@@ -129,22 +132,45 @@ const iwInfo = {
 };
 const clients = {
 	'AA:BB:CC:00:00:01': {
-		ap0: { signal: -70, connected: true, seen: 20 },
+		'hostapd.phy0-ap0': { signal: -70, connected: true, seen: 20 },
 		'192.168.1.2#hostapd.ap0': { signal: -62, connected: false, seen: 10 }
+	},
+	'AA:BB:CC:00:00:02': {
+		'hostapd.phy0-ap0': { signal: -60, connected: true, seen: 15 }
+	},
+	'AA:BB:CC:00:00:03': {
+		'hostapd.phy0-ap0': { signal: -55, connected: true, seen: 12 }
+	}
+};
+let connectedClients = {
+	'hostapd.phy0-ap0': {
+		'AA:BB:CC:00:00:01': {
+			signal: -70,
+			'bss-transition-management': true,
+			'link-measurement': true
+		},
+		'AA:BB:CC:00:00:02': {
+			signal: -60,
+			'bss-transition-management': false,
+			'link-measurement': false
+		},
+		'AA:BB:CC:00:00:03': { signal: -55 }
 	}
 };
 
 rpcCalls.set('usteer.get_config', () => ({ signal_diff_threshold: 8, roam_trigger_snr: 0, roam_scan_snr: 0, roam_kick_delay: 10000 }));
-rpcCalls.set('usteer.local_info', () => ({ ap0: { bssid: '02:00:00:00:00:01', freq: 2412, ssid: 'Mesh' } }));
+rpcCalls.set('usteer.local_info', () => ({ 'hostapd.phy0-ap0': { bssid: '02:00:00:00:00:01', freq: 2412, ssid: 'Mesh' } }));
 rpcCalls.set('usteer.remote_hosts', () => ({ '192.168.1.2': { hostname: 'remote-ap' } }));
 rpcCalls.set('usteer.remote_info', () => ({ '192.168.1.2#hostapd.ap0': { bssid: '02:00:00:00:00:02', freq: 5180, ssid: 'Mesh' } }));
 rpcCalls.set('usteer.get_clients', () => clients);
-rpcCalls.set('usteer.connected_clients', () => ({}));
+rpcCalls.set('usteer.connected_clients', () => connectedClients);
 rpcCalls.set('system.board', () => board);
 rpcCalls.set('network.interface.lan.status', () => ({}));
 rpcCalls.set('luci-rpc.getHostHints', () => ({}));
 rpcCalls.set('iwinfo.devices', () => ['ap0']);
 rpcCalls.set('iwinfo.info', (device) => device === 'ap0' ? iwInfo['02:00:00:00:00:01'] : {});
+rpcCalls.set('session.access', (scope, object, method) =>
+	scope === 'ubus' && object === 'hostapd.phy0-ap0' && method === 'del_client');
 
 const status = await api.getStatus();
 assert.deepEqual(status.hosts.map((host) => host.hostname), ['router', 'remote-ap']);
@@ -158,6 +184,53 @@ assert.equal(status.config.roam_kick_delay, 10000, 'the upstream timeout stays i
 assert.equal(status.uiCfg.refresh_interval, 7);
 assert.equal(status.uiCfg.gateway_label, 'Home');
 assert.equal(status.uiCfg.show_unconnected, true);
+const clientsByMac = new Map(status.clients.map((client) => [client.mac, client]));
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').btm, true);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').linkMeasurement, true);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:02').btm, false);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:02').linkMeasurement, false);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:03').btm, null);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:03').linkMeasurement, null);
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').localNodeKey, 'hostapd.phy0-ap0');
+assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').kickAllowed, true);
+
+const firstMac = 'aa:bb:cc:00:00:01';
+const localNode = 'hostapd.phy0-ap0';
+rpcCalls.set(`${localNode}.del_client`, () => ({}));
+rpcRequests.length = 0;
+await api.kickClient(firstMac, localNode);
+assert.deepEqual(
+	rpcRequests.find((request) => request.object === localNode && request.method === 'del_client'),
+	{ object: localNode, method: 'del_client', args: [firstMac, 5, true, 10000] }
+);
+
+rpcCalls.set(`${localNode}.del_client`, () => Promise.reject(new Error('hostapd refused')));
+await assert.rejects(api.kickClient(firstMac, localNode), /hostapd refused/);
+
+rpcCalls.set(`${localNode}.del_client`, () => ({}));
+const delClientCallCount = () => rpcRequests.filter((request) => request.method === 'del_client').length;
+const callsBeforeAccessDenial = delClientCallCount();
+rpcCalls.set('session.access', () => false);
+await assert.rejects(api.kickClient(firstMac, localNode), /没有踢除终端的权限/);
+assert.equal(delClientCallCount(), callsBeforeAccessDenial);
+rpcCalls.set('session.access', (scope, object, method) =>
+	scope === 'ubus' && object === localNode && method === 'del_client');
+
+const remoteNode = '192.168.1.2#hostapd.ap0';
+const callsBeforeRemote = delClientCallCount();
+await assert.rejects(api.kickClient(firstMac, remoteNode));
+assert.equal(delClientCallCount(), callsBeforeRemote);
+
+connectedClients = { [remoteNode]: { [firstMac]: {} } };
+await assert.rejects(api.kickClient(firstMac, localNode));
+assert.equal(delClientCallCount(), callsBeforeRemote, 'a migrated station is never removed from its former AP');
+
+connectedClients = {
+	[localNode]: { [firstMac]: {} },
+	[remoteNode]: { [firstMac]: {} }
+};
+await assert.rejects(api.kickClient(firstMac, localNode));
+assert.equal(delClientCallCount(), callsBeforeRemote, 'ambiguous associations do not invoke hostapd');
 
 const viewDir = new URL('../htdocs/luci-static/resources/view/usteer_plus/', import.meta.url);
 for (const file of ['topology.js', 'clients.js', 'settings.js']) {
@@ -169,6 +242,7 @@ const menu = JSON.parse(await read('../root/usr/share/luci/menu.d/luci-app-ustee
 const acl = JSON.parse(await read('../root/usr/share/rpcd/acl.d/luci-app-usteer-plus.json'));
 assert.equal(menu['admin/status/usteer/topology'].action.path, 'usteer_plus/topology');
 assert.deepEqual(acl['luci-app-usteer-plus'].write.uci, ['usteer', 'usteer_ui']);
+assert.deepEqual(acl['luci-app-usteer-plus'].write.ubus, { 'hostapd.*': ['del_client'] });
 assert.match(await read('../Makefile'), /PKG_LICENSE:=Apache-2\.0/);
 assert.match(await read('../Makefile'), /\/etc\/config\/usteer_ui/);
 

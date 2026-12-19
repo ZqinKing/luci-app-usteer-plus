@@ -32,6 +32,11 @@
 			]
 		},
 		"write": {
+			"ubus": {
+				"hostapd.*": [
+					"del_client"
+				]
+			},
 			"uci": [
 				"usteer",
 				"usteer_ui"
