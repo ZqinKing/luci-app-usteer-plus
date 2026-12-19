@@ -3,6 +3,7 @@
 'require rpc';
 'require uci';
 'require usteer_plus.theme as theme';
+'require usteer_plus.profiles as profiles';
 
 var MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 
@@ -422,15 +423,19 @@ function getStatus() {
 		/* 标准化配置 */
 		var config = {
 			local_mode: rawCfg.local_mode === true || rawCfg.local_mode === 1 || rawCfg.local_mode === '1',
+			roam_scan_timeout: toInt(rawCfg.roam_scan_timeout, 0),
+			roam_kick_delay: toInt(rawCfg.roam_kick_delay, 10000),
+			min_snr: toInt(rawCfg.min_snr, 0),
+			min_snr_kick_delay: toInt(rawCfg.min_snr_kick_delay, 5000),
 			roam_scan_snr: toInt(rawCfg.roam_scan_snr, 0),
 			roam_trigger_snr: toInt(rawCfg.roam_trigger_snr, 0),
 			signal_diff_threshold: toInt(rawCfg.signal_diff_threshold, 8),
-			roam_kick_delay: toInt(rawCfg.roam_kick_delay, null),
 			band_steering_min_snr: toInt(rawCfg.band_steering_min_snr, 0),
 			remote_update_interval: toInt(rawCfg.remote_update_interval, 1000),
 			ssid_list: Array.isArray(rawCfg.ssid_list) ? rawCfg.ssid_list : (rawCfg.ssid_list ? [ rawCfg.ssid_list ] : []),
 			raw: rawCfg
 		};
+		config.profile = profiles.match(config);
 
 		/* 标准化 HostHints */
 		var hints = {};
@@ -477,7 +482,8 @@ function getStatus() {
 				roam_target: roamDst,
 				wifi_gen: (uiOverride && uiOverride.wifi_gen) || inferWifiGen(iw),
 				htmode: (uiOverride && uiOverride.htmode) || (iw.htmode || ''),
-				txpower: (uiOverride && uiOverride.txpower) || (iw.txpower !== undefined ? iw.txpower + ' dBm' : '')
+				txpower: (uiOverride && uiOverride.txpower) || (iw.txpower !== undefined ? iw.txpower + ' dBm' : ''),
+				txpowerSource: (uiOverride && uiOverride.txpower) ? 'manual' : (iw.txpower !== undefined ? 'live' : 'unknown')
 			};
 			nodes.push(node);
 			nodeByKey[node.nodeKey] = node;

@@ -78,6 +78,63 @@ function signalColor(grade, colors) {
 	return colors.muted;
 }
 
+function channelCenter(channel, width) {
+	var groups = {
+		40: [[36, 40], [44, 48], [52, 56], [60, 64], [100, 104], [108, 112],
+			[116, 120], [124, 128], [132, 136], [140, 144], [149, 153], [157, 161], [165, 169], [173, 177]],
+		80: [[36, 48], [52, 64], [100, 112], [116, 128], [132, 144], [149, 161], [165, 177]],
+		160: [[36, 64], [100, 128], [149, 177]]
+	};
+	var group = (groups[width] || []).find(function(range) {
+		return channel >= range[0] && channel <= range[1] && (channel - range[0]) % 4 === 0;
+	});
+	return group ? (group[0] + group[1]) / 2 : null;
+}
+
+function diagnoseRadios(nodes, localMode) {
+	var radios = nodes.filter(function(node) {
+		return node.band === '5GHz' && (!localMode || node.isLocal);
+	}).map(function(node) {
+		var htmode = String(node.htmode || '');
+		var widthMatch = /80\+80/i.test(htmode) ? null :
+			(htmode.match(/(?:EHT|HE|VHT|HT)(20|40|80|160)(?:\+|\/|$)/i) ||
+				htmode.match(/(?:^|[^0-9])(20|40|80|160)$/));
+		var width = widthMatch ? Number(widthMatch[1]) : null;
+		var center = width && channelCenter(node.channel, width);
+		var powerMatch = String(node.txpower || '').match(/-?\d+(?:\.\d+)?/);
+		return {
+			node: node,
+			width: width,
+			center: center,
+			power: powerMatch ? Number(powerMatch[0]) : null
+		};
+	});
+
+	var pairs = [];
+	for (var i = 0; i < radios.length; i++) {
+		for (var j = i + 1; j < radios.length; j++) {
+			var a = radios[i], b = radios[j];
+			if (!a.width || !b.width || !a.center || !b.center) continue;
+			if (Math.abs(a.center - b.center) * 5 < (a.width + b.width) / 2) {
+				pairs.push({ a: a.node, b: b.node, center: a.center, widths: [a.width, b.width] });
+			}
+		}
+	}
+
+	var knownPowers = radios.filter(function(radio) { return radio.power !== null; });
+	var powerRange = knownPowers.length >= 2
+		? Math.max.apply(null, knownPowers.map(function(radio) { return radio.power; })) -
+			Math.min.apply(null, knownPowers.map(function(radio) { return radio.power; }))
+		: null;
+
+	return {
+		fiveGhzRadios: radios,
+		overlaps: pairs,
+		powerRange: powerRange,
+		localMode: localMode
+	};
+}
+
 function drawBadgeLabel(svg, x, y, text, isSteer) {
 	var padX = 8;
 	var approxW = Math.max(48, text.length * 9.5 + padX * 2);
@@ -330,13 +387,65 @@ return view.extend({
 		var steeringCount = data.clients.filter(function(c) { return c.roamStatus === 'steering'; }).length;
 
 		var policyBar = E('div', { 'class': 'ustp-policy-bar' }, [
+			E('span', { 'class': 'ustp-policy-chip' }, [
+				_('快捷方案: '), E('strong', {}, cfg.profile.label)
+			]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ 'roam_scan: ', E('strong', {}, thresholdLabel(cfg.roam_scan_snr)) ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ 'roam_trigger: ', E('strong', {}, thresholdLabel(cfg.roam_trigger_snr)) ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ 'signal_diff: ', E('strong', {}, cfg.signal_diff_threshold + ' dB') ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ 'kick_delay: ', E('strong', {}, cfg.roam_kick_delay === null ? '-' : (cfg.roam_kick_delay / 1000) + 's') ]),
+			E('span', { 'class': 'ustp-policy-chip' }, [
+				_('扫描冷却: '), E('strong', {}, cfg.roam_scan_timeout ? (cfg.roam_scan_timeout / 1000) + 's' : _('关闭'))
+			]),
+			E('span', { 'class': 'ustp-policy-chip' }, [
+				_('最低维持信号: '), E('strong', {}, thresholdLabel(cfg.min_snr))
+			]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ _('模式: '), E('strong', {}, cfg.local_mode ? _('单机频段引导') : _('跨 AP 协同')) ]),
 			E('span', { 'class': 'ustp-policy-chip' }, [ _('已关联终端: '), E('strong', {}, String(connectedCount)) ]),
 			steeringCount > 0 ? E('span', { 'class': 'ustp-policy-chip' }, [ _('建议漫游: '), E('strong', { 'class': 'ustp-text-warn' }, String(steeringCount)) ]) : ''
+		]);
+		var diagnosis = diagnoseRadios(data.nodes, cfg.local_mode);
+		var diagnosisItems = [];
+		if (cfg.local_mode) {
+			diagnosisItems.push(E('li', { 'class': 'ustp-health-note' },
+				_('当前为本地模式，不使用远端 AP 数据判定覆盖或频谱重叠。')));
+		} else if (diagnosis.overlaps.length) {
+			diagnosis.overlaps.forEach(function(pair) {
+				diagnosisItems.push(E('li', { 'class': 'ustp-health-warning' },
+					_('5 GHz 频宽重叠：') + pair.a.displayName + ' CH.' + pair.a.channel + ' / ' +
+					pair.b.displayName + ' CH.' + pair.b.channel + ' (' + pair.widths.join('/') +
+					' MHz)，中心 CH.' + pair.center + '。'));
+			});
+		} else if (diagnosis.fiveGhzRadios.length >= 2 &&
+			diagnosis.fiveGhzRadios.every(function(radio) { return radio.center !== null; })) {
+			diagnosisItems.push(E('li', { 'class': 'ustp-health-ok' }, _('已知 5 GHz 频段间未发现频宽重叠。')));
+		} else {
+			diagnosisItems.push(E('li', { 'class': 'ustp-health-note' },
+				_('5 GHz 重叠：信息不足（远端频宽或信道未知），不作健康/异常推断。')));
+		}
+		diagnosisItems.push(E('li', {
+			'class': cfg.min_snr ? 'ustp-health-warning' : 'ustp-health-note'
+		}, cfg.min_snr
+			? _('最低维持信号门槛 ') + thresholdLabel(cfg.min_snr) +
+				_(' 会触发硬断开；若没有更优 AP，终端可能掉线且无法回连。延迟 ') +
+				(cfg.min_snr_kick_delay / 1000) + 's。'
+			: _('最低维持信号硬踢已关闭（min_snr = 0）。')));
+		diagnosisItems.push(E('li', { 'class': 'ustp-health-note' },
+			_('扫描超时是扫描冷却计时，不等同于保证踢除；漫游行为取决于候选 AP 与 usteer 状态机。')));
+		diagnosisItems.push(E('li', { 'class': 'ustp-health-note' },
+			_('频宽重叠按 5 GHz 主信道与标注频宽估算；不等同于实测射频干扰。')));
+		diagnosisItems.push(E('li', {
+			'class': diagnosis.powerRange !== null && diagnosis.powerRange >= 5
+				? 'ustp-health-warning' : 'ustp-health-note'
+		}, diagnosis.powerRange === null
+			? _('发射功率差：信息不足，至少需要两个节点的功率数据。')
+			: _('已知节点发射功率差：') + diagnosis.powerRange + ' dB' +
+				(diagnosis.fiveGhzRadios.some(function(radio) {
+					return radio.node.txpowerSource === 'manual';
+				}) ? _('（含手动标注值）') : '')));
+		var healthPanel = E('section', { 'class': 'ustp-health-panel', 'aria-label': _('只读无线体检') }, [
+			E('h3', { 'class': 'ustp-panel-title' }, _('只读无线体检')),
+			E('ul', { 'class': 'ustp-health-list' }, diagnosisItems)
 		]);
 
 		var gwText = data.uiCfg.gateway_label || '主路由';
@@ -510,7 +619,7 @@ return view.extend({
 			])
 		]);
 
-		return [ topbar, policyBar, canvas, panel ];
+		return [ topbar, policyBar, healthPanel, canvas, panel ];
 	},
 
 	updateView: function(data) {

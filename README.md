@@ -20,6 +20,12 @@ An enhanced LuCI interface for usteer with roaming topology, a client hearing ma
 
 拓扑连线表示逻辑关系，不探测物理布线。虚线箭头是界面根据同 SSID 的信号差和负值 RSSI 阈值给出的估算，不代表守护进程已发出漫游指令。窄屏会隐藏连线，仍可使用对比表。
 
+参数配置页把七项常用漫游参数置于「核心参数」，其余 usteer 选项仍可在「高级参数」中编辑。四套快捷方案只填入七个核心输入，不会替用户保存；任何字段偏离方案值时显示「自定义」。切换和恢复方案后，仍需由管理员检查并保存。
+
+同页还可为**当前纳管 SSID 对应的已启用 AP 接口**单独启用/关闭 802.11k、802.11v 与受能力检查的 802.11r 快捷项；不会触碰 STA、已关闭接口或未纳管 SSID。802.11r Mobility Domain 必须为四位十六进制。应用无线配置可能短暂重载并断开客户端；多 AP 快速漫游需在各 AP 上统一 SSID、安全模式和 Mobility Domain。拓扑按已知的 5 GHz 主信道和标注频宽估算频宽是否重叠；这不是射频干扰实测。远端 AP 的频宽与功率缺失时只显示“信息不足”，不会将本机射频信息套到远端。
+
+终端页为有权限且仍连接在**本机 AP**的终端提供“踢除重连”。操作前会再次核实 AP 与关联状态并二次确认，然后只调用本机 hostapd 的 `del_client`，阻止 10 秒；终端会暂时断开，但**不保证**其重新连接或漫游到其他 AP。该能力不是远端踢除，也不代表 usteer 自动漫游一定会成功。
+
 **与官方插件的关系：** OpenWrt [24.10](https://github.com/openwrt/luci/blob/openwrt-24.10/applications/luci-app-usteer/root/usr/share/luci/menu.d/luci-app-usteer.json) 和 [25.12](https://github.com/openwrt/luci/blob/openwrt-25.12/applications/luci-app-usteer/root/usr/share/luci/menu.d/luci-app-usteer.json) 的 `luci-app-usteer` 位于「网络 → Usteer」。本插件使用独立菜单和资源目录，无需先卸载官方界面。两个界面操作的是同一份 `/etc/config/usteer`，请勿同时编辑。
 
 ## 下载安装
@@ -69,7 +75,7 @@ make -j2 package/luci-app-usteer-plus/compile V=s
 
 - **没有节点**：先检查 usteer 是否运行、无线接口是否启用，再查看 `ubus` 的 `usteer.local_info` 和 `usteer.remote_info` 返回值。
 - **只有本机**：确认各 AP 在同一二层网络、未开启仅本地模式，并检查可信局域网内 UDP 16720 通信。无需对公网开放端口。
-- **权限不足**：重新登录 LuCI，确认 rpcd 已加载本插件的 ACL。仅 `usteer` 和 `usteer_ui` 具有 UCI 写权限。
+- **权限不足**：重新登录 LuCI，确认 rpcd 已加载本插件的 ACL。UCI 写权限仅限 `usteer` 和 `usteer_ui`；本机终端操作仅增加 hostapd `del_client` 方法权限，不授予其他 hostapd 写方法。
 - **缺少远端频宽或功率**：插件只读取本机 `iwinfo`，远端同名接口不会套用本机数据。需要时可添加显示标注。
 
 感谢 [OpenWrt](https://openwrt.org/)、[LuCI](https://github.com/openwrt/luci) 和 usteer 社区。插件按 [Apache-2.0](LICENSE) 发布，依赖项目保留各自许可。参见[更新记录](CHANGELOG.md)。

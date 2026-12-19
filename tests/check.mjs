@@ -75,14 +75,20 @@ const theme = new Function('baseclass', 'document', themeSource)(
 	themeDocument
 );
 const api = new Function(
-	'baseclass', 'rpc', 'uci', 'document', 'L', 'theme',
+	'baseclass', 'rpc', 'uci', 'document', 'L', 'theme', 'profiles',
 	apiSource,
 )({
 		extend: (module) => module
 	}, {
 		declare: (spec) => (...args) => {
 			rpcRequests.push({ object: spec.object, method: spec.method, args });
-			return rpcCalls.get(`${spec.object}.${spec.method}`)?.(...args) ?? {};
+			let response = rpcCalls.get(`${spec.object}.${spec.method}`)?.(...args) ?? {};
+			if (spec.expect) {
+				const key = Object.keys(spec.expect)[0];
+				if (key !== '')
+					response = response?.[key] ?? spec.expect[key];
+			}
+			return response;
 		}
 	}, {
 		load: async () => {},
@@ -94,7 +100,10 @@ const api = new Function(
 	themeDocument, {
 		resource: (path) => path
 	},
-	theme
+	theme,
+	{
+		match: () => ({ id: 'custom', label: '自定义' })
+	}
 );
 
 const lightTheme = api.applyTheme(themeRoot);
@@ -158,7 +167,10 @@ let connectedClients = {
 	}
 };
 
-rpcCalls.set('usteer.get_config', () => ({ signal_diff_threshold: 8, roam_trigger_snr: 0, roam_scan_snr: 0, roam_kick_delay: 10000 }));
+rpcCalls.set('usteer.get_config', () => ({
+	signal_diff_threshold: 8, roam_trigger_snr: -70, roam_scan_snr: -65,
+	roam_kick_delay: 10000, roam_scan_timeout: 0, min_snr: 0, min_snr_kick_delay: 5000
+}));
 rpcCalls.set('usteer.local_info', () => ({ 'hostapd.phy0-ap0': { bssid: '02:00:00:00:00:01', freq: 2412, ssid: 'Mesh' } }));
 rpcCalls.set('usteer.remote_hosts', () => ({ '192.168.1.2': { hostname: 'remote-ap' } }));
 rpcCalls.set('usteer.remote_info', () => ({ '192.168.1.2#hostapd.ap0': { bssid: '02:00:00:00:00:02', freq: 5180, ssid: 'Mesh' } }));
@@ -170,7 +182,7 @@ rpcCalls.set('luci-rpc.getHostHints', () => ({}));
 rpcCalls.set('iwinfo.devices', () => ['ap0']);
 rpcCalls.set('iwinfo.info', (device) => device === 'ap0' ? iwInfo['02:00:00:00:00:01'] : {});
 rpcCalls.set('session.access', (scope, object, method) =>
-	scope === 'ubus' && object === 'hostapd.phy0-ap0' && method === 'del_client');
+	({ access: scope === 'ubus' && object === 'hostapd.phy0-ap0' && method === 'del_client' }));
 
 const status = await api.getStatus();
 assert.deepEqual(status.hosts.map((host) => host.hostname), ['router', 'remote-ap']);
@@ -181,6 +193,9 @@ assert.equal(status.clients[0].currentHostName, 'router');
 assert.equal(status.clients[0].bestOther.signal, -62);
 assert.notEqual(status.clients[0].roamStatus, 'steering', 'disabled roaming thresholds never imply steering');
 assert.equal(status.config.roam_kick_delay, 10000, 'the upstream timeout stays in milliseconds');
+assert.equal(status.config.roam_scan_timeout, 0);
+assert.equal(status.config.min_snr, 0);
+assert.equal(status.config.min_snr_kick_delay, 5000);
 assert.equal(status.uiCfg.refresh_interval, 7);
 assert.equal(status.uiCfg.gateway_label, 'Home');
 assert.equal(status.uiCfg.show_unconnected, true);
@@ -210,11 +225,11 @@ await assert.rejects(api.kickClient(firstMac, localNode), /hostapd refused/);
 rpcCalls.set(`${localNode}.del_client`, () => ({}));
 const delClientCallCount = () => rpcRequests.filter((request) => request.method === 'del_client').length;
 const callsBeforeAccessDenial = delClientCallCount();
-rpcCalls.set('session.access', () => false);
+rpcCalls.set('session.access', () => ({ access: false }));
 await assert.rejects(api.kickClient(firstMac, localNode), /没有踢除终端的权限/);
 assert.equal(delClientCallCount(), callsBeforeAccessDenial);
 rpcCalls.set('session.access', (scope, object, method) =>
-	scope === 'ubus' && object === localNode && method === 'del_client');
+	({ access: scope === 'ubus' && object === localNode && method === 'del_client' }));
 
 const remoteNode = '192.168.1.2#hostapd.ap0';
 const callsBeforeRemote = delClientCallCount();
