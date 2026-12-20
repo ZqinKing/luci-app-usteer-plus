@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.2.0 — 2026-12-20
+
+### [#4](https://github.com/ZqinKing/luci-app-usteer-plus/issues/4) SSID 候选与漫游快捷设置
+
+- 纳管 SSID 列表可选择当前启用的本机 AP、usteer 本机及远端节点和已保存值；按 SSID 精确合并，仍可手动输入。
+- 远端及已保存 SSID 只作为候选，不扩大 802.11k/v/r 无线写入范围；无线配置不可用时仍保留远端和已保存候选。
+
+### [#5](https://github.com/ZqinKing/luci-app-usteer-plus/issues/5) 保留设置默认值
+
+- 防止 master LuCI 清除 `network`、`debug_level` 等必需默认值；显式写入用户切换到默认值的 Flag。
+- `syslog` 缺少 UCI 值时按 usteer 守护进程的关闭默认值处理，并保留可清空的可选标签。
+
 ## 1.1.0 — 2026-12-19
 
 ### [#2](https://github.com/ZqinKing/luci-app-usteer-plus/issues/2) 终端能力与踢除重连
