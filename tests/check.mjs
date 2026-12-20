@@ -199,6 +199,56 @@ assert.equal(status.config.min_snr_kick_delay, 5000);
 assert.equal(status.uiCfg.refresh_interval, 7);
 assert.equal(status.uiCfg.gateway_label, 'Home');
 assert.equal(status.uiCfg.show_unconnected, true);
+
+const requestCountBeforeSsidNodes = rpcRequests.length;
+rpcCalls.set('usteer.local_info', () => ({
+	'hostapd.ap0': { ssid: 'Kitchen Wifi', freq: 2412 },
+	'hostapd.empty': { ssid: '', freq: 5180 }
+}));
+rpcCalls.set('usteer.remote_info', () => ({
+	'192.168.1.2#hostapd.flat': { ssid: 'Remote Flat', freq: 5180 },
+	'192.168.1.3': {
+		'hostapd.nested': { ssid: 'Guest Mesh', freq: 2412 }
+	}
+}));
+
+const ssidNodes = await api.getSsidNodes();
+assert.deepEqual(ssidNodes, [
+	{ ssid: 'Kitchen Wifi', band: '2.4G' },
+	{ ssid: 'Remote Flat', band: '5G' },
+	{ ssid: 'Guest Mesh', band: '2.4G' }
+]);
+assert.deepEqual(
+	rpcRequests.slice(requestCountBeforeSsidNodes).map(({ object, method, args }) => ({ object, method, args })),
+	[
+		{ object: 'usteer', method: 'local_info', args: [] },
+		{ object: 'usteer', method: 'remote_info', args: [] }
+	]
+);
+
+rpcCalls.set('usteer.local_info', () => Promise.reject(new Error('local_info unavailable')));
+rpcCalls.set('usteer.remote_info', () => ({
+	'192.168.1.4#hostapd.remote': { ssid: 'Remote Fallback', freq: 5180 }
+}));
+assert.deepEqual(await api.getSsidNodes(), [
+	{ ssid: 'Remote Fallback', band: '5G' }
+]);
+
+rpcCalls.set('usteer.local_info', () => ({
+	'hostapd.ap0': { ssid: 'Local Fallback', freq: 2412 }
+}));
+rpcCalls.set('usteer.remote_info', () => { throw new Error('remote_info unavailable'); });
+assert.deepEqual(await api.getSsidNodes(), [
+	{ ssid: 'Local Fallback', band: '2.4G' }
+]);
+
+rpcCalls.set('usteer.local_info', () => ({
+	'hostapd.phy0-ap0': { bssid: '02:00:00:00:00:01', freq: 2412, ssid: 'Mesh' }
+}));
+rpcCalls.set('usteer.remote_info', () => ({
+	'192.168.1.2#hostapd.ap0': { bssid: '02:00:00:00:00:02', freq: 5180, ssid: 'Mesh' }
+}));
+
 const clientsByMac = new Map(status.clients.map((client) => [client.mac, client]));
 assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').btm, true);
 assert.equal(clientsByMac.get('aa:bb:cc:00:00:01').linkMeasurement, true);

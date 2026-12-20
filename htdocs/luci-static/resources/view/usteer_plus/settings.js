@@ -50,6 +50,8 @@ return view.extend({
 	profilePanel: null,
 	wirelessControls: null,
 	wirelessWritable: false,
+	wirelessConfigLoaded: false,
+	ssidNodes: [],
 
 	updateProfileState: function() {
 		if (!this.profileSelect || !this.rootEl) return;
@@ -162,9 +164,12 @@ return view.extend({
 			uci.load('usteer'),
 			uci.load('wireless').catch(function() { return null; }),
 			uci.load('usteer_ui').catch(function() { return null; }),
-			canWriteWireless()
+			canWriteWireless(),
+			api.getSsidNodes()
 		]).then(function(results) {
 			self.wirelessWritable = results[3];
+			self.wirelessConfigLoaded = results[1] !== null;
+			self.ssidNodes = results[4];
 			return results;
 		});
 	},
@@ -193,8 +198,18 @@ return view.extend({
 		var o;
 
 		/* Core controls are intentionally limited to the managed SSIDs and seven policy values. */
+		var savedSsids = [];
+		uci.sections('usteer', 'usteer').forEach(function(section) {
+			if (Array.isArray(section.ssid_list))
+				savedSsids = savedSsids.concat(section.ssid_list);
+		});
+
 		o = s.taboption('core', form.DynamicList, 'ssid_list', _('纳管 SSID 列表'),
 			_('usteer 的空列表表示管理所有 SSID；无线快捷项只匹配列表中明确填写的 SSID。快捷方案不会修改此列表。'));
+		wireless.ssidChoices(this.ssidNodes, savedSsids, this.wirelessConfigLoaded)
+			.forEach(function(choice) {
+				o.value(choice.value, choice.label);
+			});
 
 		o = s.taboption('core', form.Value, 'signal_diff_threshold', _('信号差触发阈值 (dB)'),
 			_('目标 AP 信号需至少强于当前连接该值，避免 AP 间来回切换。'));

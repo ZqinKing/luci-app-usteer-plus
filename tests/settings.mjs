@@ -34,8 +34,9 @@ class FixtureElement {
 	querySelectorAll() { return []; }
 }
 
-function makeSettingsOptions() {
+function makeSettingsOptions({ remoteNodes = [], savedSsids = [], wirelessLoaded = true } = {}) {
 	const maps = [];
+	const ssidChoiceSources = [];
 
 	function flagParse(sectionId) {
 		const configured = this.cfgvalue(sectionId);
@@ -111,6 +112,7 @@ function makeSettingsOptions() {
 		}
 
 		render() {
+			this.ssidValuesAtRender = this.options.find(option => option.name === 'ssid_list')?.values ?? [];
 			return Promise.resolve(new FixtureElement('section'));
 		}
 
@@ -134,8 +136,12 @@ function makeSettingsOptions() {
 	};
 
 	const uci = {
-		load: () => Promise.resolve(),
-		sections: () => [],
+		load: config => config === 'wireless' && !wirelessLoaded
+			? Promise.reject(new Error('wireless config unavailable'))
+			: Promise.resolve(),
+		sections: (config, type) => config === 'usteer' && type === 'usteer'
+			? [{ '.name': 'cfg01ef5d', ssid_list: savedSsids }]
+			: [],
 		get: () => null,
 		set() {},
 		unset() {}
@@ -143,7 +149,8 @@ function makeSettingsOptions() {
 	const rpc = { declare: () => () => Promise.resolve(true) };
 	const api = {
 		ensureCss: () => Promise.resolve(),
-		observeTheme: () => () => {}
+		observeTheme: () => () => {},
+		getSsidNodes: () => Promise.resolve(remoteNodes)
 	};
 	const profiles = {
 		fields: [],
@@ -152,6 +159,13 @@ function makeSettingsOptions() {
 		defaultId: 'custom'
 	};
 	const wireless = {
+		ssidChoices: (nodes, saved, includeLocal) => {
+			ssidChoiceSources.push({ nodes, savedSsids: saved, includeLocal });
+			return [
+				{ value: 'Kitchen Wifi', label: 'Kitchen Wifi (5G)' },
+				{ value: 'Saved Net', label: 'Saved Net' }
+			];
+		},
 		create: () => ({
 			update() {},
 			changes: () => []
@@ -175,9 +189,14 @@ function makeSettingsOptions() {
 
 	return Promise.resolve(settings.load())
 		.then(() => settings.render())
-		.then(() => Object.fromEntries(
-			maps.flatMap(map => map.options).map(option => [option.name, option])
-		));
+		.then(() => {
+			const options = Object.fromEntries(
+				maps.flatMap(map => map.options).map(option => [option.name, option])
+			);
+			options.ssidChoiceSources = ssidChoiceSources;
+			options.ssidValuesAtRender = maps.find(map => map.config === 'usteer')?.ssidValuesAtRender ?? [];
+			return options;
+		});
 }
 
 test('network keeps the required lan default', async () => {
@@ -201,6 +220,30 @@ test('refresh interval keeps a valid required default', async () => {
 	assert.equal(options.refresh_interval.rmempty, false);
 	assert.equal(options.gateway_label.rmempty, true);
 	assert.equal(options.backhaul_label.rmempty, true);
+});
+
+test('loads live and saved SSID choices before the dynamic list renders', async () => {
+	const remoteNodes = [{ ssid: 'Kitchen Wifi', band: '5G' }];
+	const savedSsids = ['Saved Net'];
+	const options = await makeSettingsOptions({ remoteNodes, savedSsids });
+
+	assert.deepEqual(options.ssidChoiceSources, [{ nodes: remoteNodes, savedSsids, includeLocal: true }]);
+	assert.deepEqual(options.ssidValuesAtRender, [
+		['Kitchen Wifi', 'Kitchen Wifi (5G)'],
+		['Saved Net', 'Saved Net']
+	]);
+});
+
+test('keeps remote and saved choices when the wireless UCI package is unavailable', async () => {
+	const remoteNodes = [{ ssid: 'Kitchen Wifi', band: '5G' }];
+	const savedSsids = ['Saved Net'];
+	const options = await makeSettingsOptions({ remoteNodes, savedSsids, wirelessLoaded: false });
+
+	assert.deepEqual(options.ssidChoiceSources, [{ nodes: remoteNodes, savedSsids, includeLocal: false }]);
+	assert.deepEqual(options.ssidValuesAtRender, [
+		['Kitchen Wifi', 'Kitchen Wifi (5G)'],
+		['Saved Net', 'Saved Net']
+	]);
 });
 
 test('syslog uses the daemon default when its UCI option is absent', async () => {

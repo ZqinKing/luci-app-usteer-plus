@@ -41,7 +41,79 @@ function managedSsids(ssidArray) {
 	return ssids;
 }
 
+function enabledAccessPoints() {
+	var devices = Object.create(null);
+
+	uci.sections('wireless', 'wifi-device').forEach(function(device) {
+		var sid = sidOf(device);
+		if (sid) devices[sid] = device;
+	});
+
+	return uci.sections('wireless', 'wifi-iface').filter(function(iface) {
+		var sid = sidOf(iface);
+		var device = devices[iface.device];
+		return sid && iface.mode == 'ap' && iface.disabled != '1' &&
+			typeof iface.ssid == 'string' && iface.ssid.length > 0 &&
+			device && device.disabled != '1';
+	}).map(function(iface) {
+		return { iface: iface, device: devices[iface.device] };
+	});
+}
+
+function bandForDevice(device) {
+	if (!device) return '';
+	if (device.band == '2g') return '2.4G';
+	if (device.band == '5g') return '5G';
+	if (device.band == '6g') return '6G';
+	return '';
+}
+
+function ssidChoices(remoteNodes, savedSsids, includeLocal) {
+	var choices = [];
+
+	function add(ssid, band) {
+		if (typeof ssid != 'string' || !ssid.length) return;
+
+		var choice = choices.find(function(item) {
+			return item.value === ssid;
+		});
+
+		if (!choice) {
+			choice = { value: ssid, bands: [] };
+			choices.push(choice);
+		}
+
+		if (typeof band == 'string' && band.length && choice.bands.indexOf(band) == -1)
+			choice.bands.push(band);
+	}
+
+	if (includeLocal !== false)
+		enabledAccessPoints().forEach(function(accessPoint) {
+			add(accessPoint.iface.ssid, bandForDevice(accessPoint.device));
+		});
+
+	if (Array.isArray(remoteNodes))
+		remoteNodes.forEach(function(node) {
+			if (node) add(node.ssid, node.band);
+		});
+
+	if (Array.isArray(savedSsids))
+		savedSsids.forEach(function(ssid) {
+			add(ssid, '');
+		});
+
+	return choices.map(function(choice) {
+		return {
+			value: choice.value,
+			label: choice.bands.length
+				? choice.value + ' (' + choice.bands.join(', ') + ')'
+				: choice.value
+		};
+	});
+}
+
 return baseclass.extend({
+	ssidChoices: ssidChoices,
 	create: function() {
 		/* LuCI getFeatures does not report 11k/11v as hostapd subfeatures.
 		 * Do not treat an unknown subfeature as an unsupported capability. */
@@ -63,19 +135,10 @@ return baseclass.extend({
 
 		function currentTargets(ssidArray) {
 			var ssids = managedSsids(ssidArray);
-			var devices = Object.create(null);
-
-			uci.sections('wireless', 'wifi-device').forEach(function(device) {
-				var sid = sidOf(device);
-				if (sid) devices[sid] = device;
-			});
-
-			return uci.sections('wireless', 'wifi-iface').filter(function(iface) {
-				var sid = sidOf(iface);
-				var device = devices[iface.device];
-				return sid && iface.mode == 'ap' && iface.disabled != '1' &&
-					typeof iface.ssid == 'string' && iface.ssid.length > 0 &&
-					ssids.has(iface.ssid) && device && device.disabled != '1';
+			return enabledAccessPoints().filter(function(accessPoint) {
+				return ssids.has(accessPoint.iface.ssid);
+			}).map(function(accessPoint) {
+				return accessPoint.iface;
 			});
 		}
 

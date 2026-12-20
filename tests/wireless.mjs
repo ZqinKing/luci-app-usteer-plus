@@ -65,7 +65,7 @@ function fixture(sections, supported = ['11k', '11v', '11r']) {
 	const wireless = new Function('baseclass', 'uci', 'L', 'document', '_', source)(
 		baseclass, uci, L, document, (text) => text
 	);
-	return { config, wireless: wireless.create() };
+	return { config, module: wireless, wireless: wireless.create() };
 }
 
 function iface(sid, ssid, device, extra = {}) {
@@ -103,6 +103,60 @@ test('shows only current enabled APs with exact nonempty SSIDs', () => {
 		['mesh']
 	);
 	assert.equal(findClass(rowFor(wireless.element, 'mesh'), 'ustp-wireless-iface').textContent, 'Mesh · mesh (radio0)');
+});
+
+test('suggests exact local, remote, and saved SSIDs without broadening AP targets', () => {
+	const { module, wireless } = fixture([
+		{ '.name': 'radio-2g', '.type': 'wifi-device', band: '2g' },
+		{ '.name': 'radio-5g', '.type': 'wifi-device', band: '5g' },
+		iface('local', 'Kitchen Wifi', 'radio-2g'),
+		iface('disabled', 'Hidden', 'radio-5g', { disabled: '1' }),
+		iface('station', 'Client Network', 'radio-5g', { mode: 'sta' })
+	]);
+
+	assert.deepEqual(module.ssidChoices([
+		{ ssid: 'Kitchen Wifi', band: '5G' },
+		{ ssid: 'Remote Only', band: '5G' },
+		{ ssid: 'remote only', band: '2.4G' }
+	], ['Kitchen Wifi', 'Saved Net', 'kitchen wifi', '  Manual Guest  ', '']), [
+		{ value: 'Kitchen Wifi', label: 'Kitchen Wifi (2.4G, 5G)' },
+		{ value: 'Remote Only', label: 'Remote Only (5G)' },
+		{ value: 'remote only', label: 'remote only (2.4G)' },
+		{ value: 'Saved Net', label: 'Saved Net' },
+		{ value: 'kitchen wifi', label: 'kitchen wifi' },
+		{ value: '  Manual Guest  ', label: '  Manual Guest  ' }
+	]);
+
+	wireless.update(['Remote Only']);
+	assert.deepEqual(
+		findAll(wireless.element, (node) => node.className === 'ustp-wireless-row'),
+		[]
+	);
+	wireless.update(['Kitchen Wifi']);
+	assert.deepEqual(
+		findAll(wireless.element, (node) => node.className === 'ustp-wireless-row')
+			.map((row) => row.getAttribute('data-sid')),
+		['local']
+	);
+	wireless.update(['Hidden']);
+	assert.deepEqual(
+		findAll(wireless.element, (node) => node.className === 'ustp-wireless-row'),
+		[]
+	);
+});
+
+test('keeps remote and saved choices when wireless config did not load', () => {
+	const { module } = fixture([
+		{ '.name': 'radio0', '.type': 'wifi-device', band: '2g' },
+		iface('local', 'Local Wifi', 'radio0')
+	]);
+
+	assert.deepEqual(module.ssidChoices([
+		{ ssid: 'Remote Only', band: '5G' }
+	], ['Saved Net'], false), [
+		{ value: 'Remote Only', label: 'Remote Only (5G)' },
+		{ value: 'Saved Net', label: 'Saved Net' }
+	]);
 });
 
 test('returns only changed supported fields and adds absent PSK2 roam defaults', () => {
@@ -259,7 +313,7 @@ async function settingsFixture() {
 		set: (config, sid, key, value) => { state.pending[`${config}.${sid}.${key}`] = value; }
 	};
 	const settings = new Function('view', 'rpc', 'uci', 'api', '_', settingsSource)(
-		{ extend: methods => methods }, rpc, uci, { ensureCss() {} }, text => text
+		{ extend: methods => methods }, rpc, uci, { ensureCss() {}, getSsidNodes: async () => [] }, text => text
 	);
 	await settings.load();
 	settings.wirelessControls = {

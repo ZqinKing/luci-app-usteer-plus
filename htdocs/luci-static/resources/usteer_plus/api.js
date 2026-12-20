@@ -717,6 +717,36 @@ function getStatus() {
 	});
 }
 
+function getSsidNodes() {
+	return Promise.all([
+		safeCall(callLocalInfo, {}),
+		safeCall(callRemoteInfo, {})
+	]).then(function(res) {
+		var nodes = [];
+
+		function addNode(raw) {
+			if (!isPlainObject(raw) || typeof raw.ssid != 'string' || !raw.ssid.length)
+				return;
+
+			nodes.push({
+				ssid: raw.ssid,
+				band: freqToBandAndChannel(raw.freq).shortBand
+			});
+		}
+
+		if (isPlainObject(res[0]))
+			Object.keys(res[0]).forEach(function(key) {
+				addNode(res[0][key]);
+			});
+
+		parseRemoteInfo(res[1], {}).forEach(function(entry) {
+			addNode(entry.raw);
+		});
+
+		return nodes;
+	});
+}
+
 function kickClient(mac, nodeKey) {
 	if (typeof mac !== 'string' || !MAC_RE.test(normMac(mac)) ||
 		typeof nodeKey !== 'string' || !nodeKey || nodeKey.indexOf('#') !== -1) {
@@ -760,6 +790,7 @@ return baseclass.extend({
 	applyTheme: theme.applyTheme,
 	observeTheme: theme.observeTheme,
 	getStatus: getStatus,
+	getSsidNodes: getSsidNodes,
 	kickClient: kickClient,
 	signalGrade: signalGrade,
 	signalPercent: signalPercent,
