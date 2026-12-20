@@ -31,6 +31,8 @@ function preserveUntouchedFlag(option) {
 				? String(entered) === String(this.default)
 				: String(configured) === String(entered);
 			if (unchanged) return Promise.resolve();
+			if (entered != null && String(entered) === String(this.default))
+				return Promise.resolve(this.write(sectionId, entered));
 		}
 		return parse.call(this, sectionId);
 	};
@@ -233,6 +235,7 @@ return view.extend({
 			_('AP 间通过该二层接口的 UDP 16720 端口同步状态，通常为 lan。'));
 		o.nocreate = true;
 		o.default = 'lan';
+		o.rmempty = false;
 
 		o = s.taboption('advanced', form.Flag, 'local_mode', _('仅本地模式 (local_mode)'),
 			_('启用后不与其他 AP 协同，仅做本机频段引导。'));
@@ -246,7 +249,7 @@ return view.extend({
 
 		o = s.taboption('advanced', form.Flag, 'syslog', _('输出到系统日志 (syslog)'),
 			_('开启后可通过 logread -e usteer 实时排查引导过程。'));
-		o.default = '1';
+		o.default = '0';
 		preserveUntouchedFlag(o);
 
 		o = s.taboption('advanced', form.ListValue, 'debug_level', _('调试级别 (debug_level)'));
@@ -257,6 +260,7 @@ return view.extend({
 		o.value('4', '4 - 全量 (Network messages)');
 		o.value('5', '5 - 追踪 (All debug)');
 		o.default = '2';
+		o.rmempty = false;
 
 		o = s.taboption('advanced', form.DynamicList, 'event_log_types', _('事件日志类型'),
 			_('可选过滤 usteer 上报的事件类型。'));
@@ -392,6 +396,7 @@ return view.extend({
 		o.datatype = 'range(2,60)';
 		o.default = '3';
 		o.placeholder = '3';
+		o.rmempty = false;
 
 		o = sg.option(form.Value, 'gateway_label', _('主路由节点标题'));
 		o.default = '主路由';
